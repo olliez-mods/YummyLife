@@ -592,6 +592,8 @@ void Phex::initServerCommands() {
 	// YummyLife: v13
 	serverCommands["URL_OPEN_PRE"].func = serverCmdURL_OPEN_PRE;
 	serverCommands["URL_OPEN_PRE"].minWords = 2;
+	serverCommands["SET_GPS"].func = serverCmdSET_GPS;
+	serverCommands["SET_GPS"].minWords = 3;
 }
 
 #define CATCH_SERVER_COMMAND(cmdName) \
@@ -1263,6 +1265,13 @@ void Phex::serverCmdPOKE(std::vector<std::string> input) {
 
 void Phex::serverCmdSTOP_POKE(std::vector<std::string> input) {
 	beenPoked = false;
+}
+
+// SET_GPS <globalBirthX> <globalBirthY>
+void Phex::serverCmdSET_GPS(std::vector<std::string> input) {
+	try {
+		GPS::setGlobalBirth(stoi(input[1]), stoi(input[2]));
+	} CATCH_SERVER_COMMAND(SET_GPS)
 }
 
 void Phex::serverCmdIDK(std::vector<std::string> input) {

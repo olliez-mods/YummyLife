@@ -426,6 +426,7 @@ public:
 	static void serverCmdSEND_WORLD_BLOB(std::vector<std::string> input);
 	// Phex v13...
 	static void serverCmdURL_OPEN_PRE(std::vector<std::string> input);
+	static void serverCmdSET_GPS(std::vector<std::string> input);
 
 	static void chatCmdHELP(std::vector<std::string> input);
 	static void chatCmdNAME(std::vector<std::string> input);

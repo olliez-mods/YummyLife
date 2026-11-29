@@ -243,20 +243,21 @@ void GPS::createYRange() {
 }
 
 void GPS::step() {
-    if(!enabled) return;
     if(livingLifePage == NULL) return;
     stepCount++;
+
+    // Saving must work even when GPS auto-detection is disabled
+    if(triggerSaveProcess && foundGlobalBirth && stepCount % STEPS_PER_SAVE_CHECK == 0) {
+        saveCoordsFromHomePosStack();
+        triggerSaveProcess = false;
+    }
+
+    if(!enabled) return;
 
     // Periodically scan the world for new wells and biome data
     if(stepCount % STEPS_PER_SCAN == 0) {
         scanWorld();
         createYRange();
-    }
-
-    // Periodically check if we need to save coords
-    if(triggerSaveProcess && stepCount % STEPS_PER_SAVE_CHECK == 0) {
-        saveCoordsFromHomePosStack();
-        triggerSaveProcess = false;
     }
 
     if(foundGlobalBirth) return; // Already know position
@@ -287,7 +288,7 @@ void GPS::loadSavedCoords(){
 
 void GPS::onHomeLocationChange(int type){
     if(type != HetuwMod::hpt_custom) return;
-    if(!enabled || !foundGlobalBirth) return;
+    if(!foundGlobalBirth) return;
     triggerSaveProcess = true; // Trigger save process on next step lined up with save check
 }
 

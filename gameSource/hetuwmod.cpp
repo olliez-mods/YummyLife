@@ -4435,8 +4435,9 @@ bool HetuwMod::livingLifePageMouseDown( float mX, float mY ) {
 			if (mX >= homePosStack[i]->drawStartPos.x && mX <= homePosStack[i]->drawEndPos.x) {
 				if (mY >= homePosStack[i]->drawStartPos.y && mY <= homePosStack[i]->drawEndPos.y) {
 					if (isCommandKeyDown()) {
+						int removedType = homePosStack[i]->type;
 						homePosStack.erase(homePosStack.begin()+i);
-						GPS::onHomeLocationChange(homePosStack[i]->type);
+						GPS::onHomeLocationChange(removedType);
 					} else {
 						cordOffset.x = -homePosStack[i]->x;
 						cordOffset.y = -homePosStack[i]->y;
