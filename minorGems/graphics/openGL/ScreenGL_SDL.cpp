@@ -205,6 +205,15 @@ static unsigned char keyMap[256];
 static char keyMapOn = true;
 
 
+// implemented by the game platform layer
+void gameWindowResized( int inWide, int inHigh );
+
+// latest size from SDL_VIDEORESIZE events, applied once per frame
+static char windowResizePending = false;
+static int pendingResizeW = 0;
+static int pendingResizeH = 0;
+
+
 // prototypes
 /*
 void callbackResize( int inW, int inH );
@@ -1015,6 +1024,13 @@ void ScreenGL::setupSurface() {
         
         }
 
+
+    if( ! mFullScreen &&
+        ! mForceSpecifiedDimensions &&
+        ! mRecordingEvents && ! mPlaybackEvents &&
+        SettingsManager::getIntSetting( "resizableWindow", 1 ) ) {
+        flags = flags | SDL_RESIZABLE;
+        }
 
     // 1-bit stencil buffer
     SDL_GL_SetAttribute( SDL_GL_STENCIL_SIZE, 1 );
@@ -1846,8 +1862,16 @@ void ScreenGL::start() {
                     SDL_WM_GrabInput( SDL_GRAB_ON );
                     }
                 }
+            else if( event.type == SDL_VIDEORESIZE ) {
+                if( ! mFullScreen &&
+                    event.resize.w >= 320 && event.resize.h >= 240 ) {
+                    windowResizePending = true;
+                    pendingResizeW = event.resize.w;
+                    pendingResizeH = event.resize.h;
+                    }
+                }
             else {
-                
+
 
             switch( event.type ) {
                 case SDL_QUIT: {
@@ -2134,6 +2158,22 @@ void ScreenGL::start() {
         
 
 
+
+        if( windowResizePending ) {
+            windowResizePending = false;
+
+            if( pendingResizeW != mWide || pendingResizeH != mHigh ) {
+                mWide = pendingResizeW;
+                mHigh = pendingResizeH;
+
+                // SDL 1.2 loses the GL context on resize
+                setupSurface();
+                callbackResize( mWide, mHigh );
+                SingleTextureGL::contextChanged();
+
+                gameWindowResized( mWide, mHigh );
+                }
+            }
 
         // now all events handled, actually draw the screen
         callbackDisplay();

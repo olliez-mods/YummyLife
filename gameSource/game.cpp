@@ -526,6 +526,14 @@ void hetuwSetViewSize() {
 	}
 }
 
+// Called after the window is resized at runtime
+void onScreenSizeChanged( int inWidth, int inHeight ) {
+	screenW = inWidth;
+	screenH = inHeight;
+	viewHeightFraction = inHeight / (double)inWidth;
+	hetuwSetViewSize();
+}
+
 char hetuwGetConfirmExitKey() {
 	return HetuwMod::charKey_ConfirmExit;
 }

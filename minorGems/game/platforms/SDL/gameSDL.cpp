@@ -259,6 +259,10 @@ static double emulatedCursorScale = 1.0;
 int gameWidth = 320;
 int gameHeight = 240;
 
+// game image size before any widening, used when the window is resized
+int baseGameWidth = 320;
+int baseGameHeight = 240;
+
 // size of screen for fullscreen mode
 int screenWidth = 640;
 int screenHeight = 480;
@@ -1432,6 +1436,40 @@ void handleTooWide() {
 
 
 
+// called by ScreenGL after the window has been resized and the GL surface
+// has been recreated
+void gameWindowResized( int inWidth, int inHeight ) {
+    screenWidth = inWidth;
+    screenHeight = inHeight;
+
+    gameWidth = baseGameWidth;
+    gameHeight = baseGameHeight;
+    handleTooWide();
+
+    if( isNonIntegerScalingAllowed() ) {
+        pixelZoomFactor = 1;
+
+        double targetAspectRatio = (double)gameWidth / (double)gameHeight;
+        double screenAspectRatio = (double)screenWidth / (double)screenHeight;
+
+        int imageW = screenWidth;
+        int imageH = screenHeight;
+
+        if( screenAspectRatio > targetAspectRatio ) {
+            imageW = (int)( targetAspectRatio * imageH );
+            }
+        else if( screenAspectRatio < targetAspectRatio ) {
+            imageH = (int)( imageW / targetAspectRatio );
+            }
+        screen->setImageSize( imageH, imageW );
+        }
+
+    onScreenSizeChanged( pixelZoomFactor * gameWidth,
+                         pixelZoomFactor * gameHeight );
+    }
+
+
+
 #ifdef __mac__
 
 #include <unistd.h>
@@ -1969,7 +2007,9 @@ int mainFunction( int inNumArgs, char **inArgs ) {
     if( doesOverrideGameImageSize() ) {
         getGameImageSize( &gameWidth, &gameHeight );
         }
-    
+    baseGameWidth = gameWidth;
+    baseGameHeight = gameHeight;
+
     AppLog::getLog()->logPrintf( 
         Log::INFO_LEVEL,
         "Target game image size:  %dx%d\n",
