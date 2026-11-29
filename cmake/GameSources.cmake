@@ -69,6 +69,7 @@ set(CLIENT_SOURCE_FILES
     gameSource/ReviewPage.cpp
     gameSource/TextArea.cpp
     gameSource/RadioButtonSet.cpp
+    gameSource/DropDownSet.cpp
     gameSource/spellCheck.cpp
     gameSource/SoundUsage.cpp
     gameSource/TwinPage.cpp
@@ -143,6 +144,7 @@ set(EDITOR_SOURCE_FILES
     gameSource/categoryBank.cpp
     gameSource/EditorCategoryPage.cpp
     gameSource/RadioButtonSet.cpp
+    gameSource/DropDownSet.cpp
     gameSource/EditorScenePage.cpp
     gameSource/groundSprites.cpp
     commonSource/fractalNoise.cpp
