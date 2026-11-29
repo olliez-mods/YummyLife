@@ -15,6 +15,7 @@ set(CLIENT_SOURCE_FILES
     gameSource/phex.cpp
     gameSource/yummyLife.cpp
     gameSource/yummyGPS.cpp
+    gameSource/yummyBow.cpp
     gameSource/yumBlob.cpp
     gameSource/yumConfig.cpp
     gameSource/yumRebirthComponent.cpp

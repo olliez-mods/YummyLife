@@ -28,6 +28,7 @@
 
 #include "yummyLife.h"
 #include "yummyGPS.h"
+#include "yummyBow.h"
 #include "YumSettingsPage.h"
 
 // Funky syntax bug, VSCode marks M_PI as undefined
@@ -1054,6 +1055,7 @@ void HetuwMod::initSettings() {
 	yumConfig::registerSetting("enable_live_resources", bAllowLiveResources, {postComment: " // Enable live resources - to be downloaded from the repo (such as custom menu backgrounds, fonts, etc)"});
 	yumConfig::registerSetting("display_ghosts_as_separate_family", bDisplayGhostsAsSeparateFamily, {postComment: " // Display ghosts as a separate family in the family list"});
 	yumConfig::registerSetting("enable_gps", bGPSEnabled, {postComment: " // Enable GPS functionality if available on your server"});
+	yumConfig::registerSetting("enable_quick_bow", QuickBow::enabled, {postComment: " // Shift + take off backpack key (B) loads the bow from an arrow on the floor, in a pocket or backpack, or puts it away"});
 	static std::map<std::string, int> showObjectTimersMap = {
 		{"none", 0},
 		{"always", 1},
@@ -1759,6 +1761,8 @@ void HetuwMod::livingLifeStep() {
 	SayStep();
 
 	colorRainbow->step();
+
+	QuickBow::step();
 
 	GPS::step();
 
@@ -4237,6 +4241,10 @@ bool HetuwMod::livingLifeKeyDown(unsigned char inASCII) {
 	}
 	if (isCharKey(inASCII, charKey_Baby)) {
 		pickUpBabyInRange();
+		return true;
+	}
+	if (!commandKey && shiftKey && isCharKey(inASCII, charKey_TakeOffBackpack)) {
+		QuickBow::press();
 		return true;
 	}
 	if (!commandKey && !shiftKey && isCharKey(inASCII, charKey_TakeOffBackpack)) {
