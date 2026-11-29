@@ -36,6 +36,7 @@ static JenkinsRandomSource randSource;
 
 
 extern Font *mainFont;
+extern char gameLoadingFinished();
 
 
 extern char gamePlayingBack;
@@ -1534,7 +1535,17 @@ void ExistingAccountPage::draw( doublePair inViewCenter,
                                 double inViewSize ) {
     
     
-    if( !mFPSMeasureDone ) {
+    if( !mFPSMeasureDone && ! gameLoadingFinished() ) {
+        // frames are slow while the banks load behind this page, so measure
+        // once loading is done.  Let the player log in meanwhile.
+        mPageActiveStartTime = game_getCurrentTime();
+        mFramesCounted = 0;
+        
+        mLoginButton.setVisible( true );
+        mTutorialButton.setVisible( true );
+        mFriendsButton.setVisible( true );
+        }
+    else if( !mFPSMeasureDone ) {
         double timePassed = game_getCurrentTime() - mPageActiveStartTime;
         double settleTime = 0.1;
 

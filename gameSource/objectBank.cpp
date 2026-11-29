@@ -2424,7 +2424,8 @@ void setupNumericSprites( ObjectRecord *inO, int inNumber, int inMax,
 
 
 void initObjectBankFinish() {
-  
+
+
     freeFolderCache( cache );
     
     mapSize = maxID + 1;
@@ -2875,6 +2876,7 @@ void initObjectBankFinish() {
         }
     
 
+
     // setup tapout triggers
     for( int i=0; i<mapSize; i++ ) {
         if( idMap[i] != NULL ) {
@@ -2903,6 +2905,7 @@ void initObjectBankFinish() {
             }
         }
     
+
 
     for( int i=0; i<=MAX_BIOME; i++ ) {
         biomeHeatMap[ i ] = 0;
@@ -3034,6 +3037,7 @@ void initObjectBankFinish() {
         }
 
 
+
     // generate all tool sets
     for( int i=0; i<mapSize; i++ ) {
         if( idMap[i] != NULL ) {
@@ -3067,6 +3071,7 @@ void initObjectBankFinish() {
                 }
             }
         }
+
 
 
 

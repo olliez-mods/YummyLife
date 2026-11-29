@@ -23,8 +23,14 @@ class LoadingPage : public GamePage {
             }
         
 
-        virtual void draw( doublePair inViewCenter, 
+        virtual void draw( doublePair inViewCenter,
                            double inViewSize );
+
+
+        // the loading screen's progress bar, drawn at any spot and size so it
+        // can sit on top of another page while loading continues behind it
+        void drawBar( doublePair inCenter, double inWidth, double inHeight,
+                      char inShowPhaseName, float inFade );
         
 
     private:

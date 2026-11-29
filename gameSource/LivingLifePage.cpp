@@ -3298,6 +3298,7 @@ LivingLifePage::LivingLifePage()
           mGlobalMessageShowing( false ),
           mGlobalMessageStartTime( 0 ),
           mFirstServerMessagesReceived( 0 ),
+          mBanksReady( false ),
           mMapGlobalOffsetSet( false ),
           mMapD( MAP_D ),
           mMapOffsetX( 0 ),
@@ -3579,14 +3580,9 @@ LivingLifePage::LivingLifePage()
         }
     
 
-    int maxObjectID = getMaxObjectID();
-    
-    mHintBookmarks = new int[ maxObjectID + 1 ];
+    // sized in banksLoaded
+    mHintBookmarks = NULL;
 
-    for( int i=0; i<=maxObjectID; i++ ) {
-        mHintBookmarks[i] = 0;
-        }
-    
     mHintFilterString = NULL;
     mHintFilterStringNoMatch = false;
     
@@ -3704,23 +3700,6 @@ LivingLifePage::LivingLifePage()
     splitAndExpandSprites( "homeArrowsErased.tga", NUM_HOME_ARROWS, 
                            mHomeArrowErasedSprites );
 
-    useContentSettings();
-    
-    SimpleVector<int> *culvertStoneIDs = 
-        SettingsManager::getIntSettingMulti( "culvertStoneSprites" );
-    
-    useMainSettings();
-
-    for( int i=0; i<culvertStoneIDs->size(); i++ ) {
-        int id = culvertStoneIDs->getElementDirect( i );
-        
-        if( getSprite( id ) != NULL ) {
-            mCulvertStoneSpriteIDs.push_back( id );
-            }
-        }
-    delete culvertStoneIDs;
-
-
     mCurrentArrowI = 0;
     mCurrentArrowHeat = -1;
     mCurrentDes = NULL;
@@ -3773,16 +3752,70 @@ LivingLifePage::LivingLifePage()
 
 	// hetuw mod
 	mDeathReason = NULL;
+    }
+
+
+
+void LivingLifePage::abortEarlyLogin() {
+    if( mServerSocket != -1 ) {
+        closeSocket( mServerSocket );
+        mServerSocket = -1;
+        }
+    setWaiting( false );
+    }
+
+
+
+int LivingLifePage::getLoginState() {
+    if( mServerSocket == -1 || ! serverSocketConnected ) {
+        return 0;
+        }
+    if( waitForFrameMessages ) {
+        return 2;
+        }
+    return 1;
+    }
+
+
+
+void LivingLifePage::banksLoaded() {
+    int maxObjectID = getMaxObjectID();
+
+    mHintBookmarks = new int[ maxObjectID + 1 ];
+
+    for( int i=0; i<=maxObjectID; i++ ) {
+        mHintBookmarks[i] = 0;
+        }
+
+
+    useContentSettings();
+
+    SimpleVector<int> *culvertStoneIDs =
+        SettingsManager::getIntSettingMulti( "culvertStoneSprites" );
+
+    useMainSettings();
+
+    for( int i=0; i<culvertStoneIDs->size(); i++ ) {
+        int id = culvertStoneIDs->getElementDirect( i );
+
+        if( getSprite( id ) != NULL ) {
+            mCulvertStoneSpriteIDs.push_back( id );
+            }
+        }
+    delete culvertStoneIDs;
+
+
 	HetuwMod::setLivingLifePage(this, &gameObjects, mMapContainedStacks, mMapSubContainedStacks, mMapD, mCurMouseOverID);
-	
+
 	minitech::setLivingLifePage(
-		this, 
-		&gameObjects, 
-		mMapD, 
-		pathFindingD, 
-		mMapContainedStacks, 
+		this,
+		&gameObjects,
+		mMapD,
+		pathFindingD,
+		mMapContainedStacks,
 		mMapSubContainedStacks);
 
+    mBanksReady = true;
     }
 
 
@@ -13940,8 +13973,51 @@ static const char *badgeColors[NUM_BADGE_COLORS] = { "#e6194B",
 static char justHitTab = false;
 
         
+// Before the banks are loaded we can only get through the login handshake.
+// Everything else the server sends waits in the socket buffer.
+static char isHandshakeMessageNext() {
+    if( pendingMapChunkMessage != NULL || pendingCMData ) {
+        return false;
+        }
+
+    int index = serverSocketBuffer.getElementIndex( '#' );
+
+    if( index == -1 ) {
+        return false;
+        }
+
+    char *copy = new char[ index + 1 ];
+
+    for( int i=0; i<index; i++ ) {
+        copy[i] = (char)( serverSocketBuffer.getElementDirect( i ) );
+        }
+    copy[ index ] = 0;
+
+    messageType t = getMessageType( copy );
+    delete [] copy;
+
+    return t == SEQUENCE_NUMBER || t == ACCEPTED || t == REJECTED ||
+        t == SERVER_FULL || t == SHUTDOWN || t == FORCED_SHUTDOWN ||
+        t == NO_LIFE_TOKENS;
+    }
+
+
+static char *getNextStepMessage( char inBanksReady ) {
+    if( inBanksReady ) {
+        return getNextServerMessage();
+        }
+
+    // after ACCEPTED every message is a game message
+    if( waitForFrameMessages || ! isHandshakeMessageNext() ) {
+        return NULL;
+        }
+    return getNextServerMessage();
+    }
+
+
+
 void LivingLifePage::step() {
-    
+
     if( isAnySignalSet() ) {
         return;
         }
@@ -14117,7 +14193,13 @@ void LivingLifePage::step() {
 
     double updateStartTime = showFPS ? game_getCurrentTime() : 0;
 
-    
+
+    // declared here, used after the block that needs the banks
+    LiveObject *ourObject = NULL;
+    double curTime = 0;
+
+    if( mBanksReady ) {
+
     if( mLastMouseOverID != 0 ) {
         mLastMouseOverFade -= 0.01 * frameRateFactor;
         
@@ -14446,7 +14528,7 @@ void LivingLifePage::step() {
     
     
     
-    LiveObject *ourObject = getOurLiveObject();
+    ourObject = getOurLiveObject();
 
     if( ourObject != NULL ) {    
         
@@ -15201,7 +15283,7 @@ void LivingLifePage::step() {
         }
 
 
-    double curTime = game_getCurrentTime();
+    curTime = game_getCurrentTime();
 
 
     // after 5 seconds of waiting, send PING
@@ -15336,13 +15418,17 @@ void LivingLifePage::step() {
         }
     
     
-    if( serverSocketConnected && 
+    }  // mBanksReady
+
+
+    if( serverSocketConnected &&
         game_getCurrentTime() - timeLastMessageSent > 15 ) {
         // more than 15 seconds without client making a move
         // send KA to keep connection open
         sendToServerSocket( (char*)"KA 0 0#" );
         }
-    
+
+    if( mBanksReady ) {
 	minitech::livingLifeStep();
 	HetuwMod::livingLifeStep();
     YummyLife::livingLifeStep();
@@ -15365,17 +15451,18 @@ void LivingLifePage::step() {
             yumEvaluatedRebirth = true;
         }
     }
+    }  // mBanksReady
 
     if( showFPS ) {
         timeMeasures[1] += game_getCurrentTime() - updateStartTime;
         }
-    
+
 
 
     messageProcessStartTime = showFPS ? game_getCurrentTime() : 0;
-    
 
-    char *message = getNextServerMessage();
+
+    char *message = getNextStepMessage( mBanksReady );
 
 
     while( message != NULL ) {
@@ -22914,12 +23001,17 @@ void LivingLifePage::step() {
         delete [] message;
 
         // process next message if there is one
-        message = getNextServerMessage();
+        message = getNextStepMessage( mBanksReady );
         }
-    
-    
+
+
     if( showFPS ) {
         timeMeasures[0] += game_getCurrentTime() - messageProcessStartTime;
+        }
+
+    if( ! mBanksReady ) {
+        // logged in, or still logging in, the rest waits for the banks
+        return;
         }
     
 

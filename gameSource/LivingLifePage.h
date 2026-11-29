@@ -543,6 +543,16 @@ class LivingLifePage : public GamePage, public ActionListener {
         
         // enabled tutorail next time a connection loads
         void runTutorial( int inNumber );
+
+        // The page can connect and log in before the object, sprite, ... banks
+        // are loaded.  Call this once they are, the rest of the game waits for it.
+        void banksLoaded();
+
+        // 0 not connected yet, 1 connected and logging in, 2 logged in
+        int getLoginState();
+
+        // closes a login that was started before the banks finished loading
+        void abortEarlyLogin();
         
 
         char isMapBeingPulled();
@@ -678,6 +688,8 @@ class LivingLifePage : public GamePage, public ActionListener {
         
 
         int mFirstServerMessagesReceived;
+
+        char mBanksReady;
         
         char mStartedLoadingFirstObjectSet;
         char mDoneLoadingFirstObjectSet;

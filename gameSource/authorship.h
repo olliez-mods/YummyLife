@@ -1,3 +1,5 @@
+#ifndef AUTHORSHIP_INCLUDED
+#define AUTHORSHIP_INCLUDED
 
 #include "minorGems/crypto/hashes/sha1.h"
 #include "minorGems/util/SettingsManager.h"
@@ -10,8 +12,20 @@
 // contributors, according to the formula here:
 // https://matt.might.net/articles/counting-hash-collisions/
 
+// While caching is on, the hash is computed once instead of reading the
+// email setting from disk on every call.  Used during startup loading, where
+// auto-generation calls this tens of thousands of times.
+inline char *&authorHashCache() {
+    static char *cached = NULL;
+    return cached;
+    }
+
 // resulting string destoyed by caller
 inline char *getAuthorHash() {
+
+    if( authorHashCache() != NULL ) {
+        return stringDuplicate( authorHashCache() );
+        }
 
     // use a fixed salt here so that authorship hashes are consistent
 
@@ -38,8 +52,23 @@ inline char *getAuthorHash() {
     hash[10] = '\0';
     
     char *result = stringDuplicate( hash );
-    
+
     delete [] hash;
 
     return result;
     }
+
+
+inline void endAuthorHashCache() {
+    delete [] authorHashCache();
+    authorHashCache() = NULL;
+    }
+
+
+inline void beginAuthorHashCache() {
+    endAuthorHashCache();
+    // computed uncached, since the cache is now empty
+    authorHashCache() = getAuthorHash();
+    }
+
+#endif

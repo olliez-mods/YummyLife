@@ -8,6 +8,8 @@
 
 
 
+#include <unordered_map>
+#include <stdint.h>
 #include "folderCache.h"
 #include "objectBank.h"
 #include "categoryBank.h"
@@ -322,7 +324,33 @@ static void handleWhatProbSetProduces( int inPossibleSetID,
 
 
 
+// exact-match lookup for getTrans, rebuilt from records when invalid
+static std::unordered_map<uint64_t, TransRecord*> transIndex;
+static bool transIndexValid = false;
+
+static uint64_t transKey( int inActor, int inTarget,
+                          char inLastUseActor, char inLastUseTarget ) {
+    return ( (uint64_t)(uint32_t)( inActor + 2 ) << 34 ) |
+           ( (uint64_t)(uint32_t)( inTarget + 2 ) << 2 ) |
+           ( inLastUseActor ? 2 : 0 ) | ( inLastUseTarget ? 1 : 0 );
+    }
+
+static void rebuildTransIndex() {
+    transIndex.clear();
+    transIndex.reserve( records.size() * 2 );
+    for( int i=0; i<records.size(); i++ ) {
+        TransRecord *r = records.getElementDirect( i );
+        transIndex.emplace( transKey( r->actor, r->target,
+                                      r->lastUseActor, r->lastUseTarget ),
+                            r );
+        }
+    transIndexValid = true;
+    }
+
+
 static void regenUsesAndProducesMaps() {
+    transIndexValid = false;
+
     for( int i=0; i<mapSize; i++ ) {
         usesMap[i].deleteAll();
         producesMap[i].deleteAll();
@@ -376,12 +404,20 @@ static void regenUsesAndProducesMaps() {
 
 
 void initTransBankFinish() {
-    
+
+
     freeFolderCache( cache );
 
 
+    // size for every object up front, generated transitions reference use
+    // dummy IDs and growing the maps one step at a time deep-copies them all
+    int maxObjectID = getMaxObjectID();
+    if( maxObjectID > maxID ) {
+        maxID = maxObjectID;
+        }
+
     mapSize = maxID + 1;
-    
+
 
     usesMap = new SimpleVector<TransRecord *>[ mapSize ];
         
@@ -598,7 +634,7 @@ void initTransBankFinish() {
         
         delete [] objects;
 
-        printf( "Auto-generated %d transitions based on categories\n", 
+        printf( "Auto-generated %d transitions based on categories\n",
                 records.size() - numRecords );
         
         numRecords = records.size();
@@ -715,7 +751,7 @@ void initTransBankFinish() {
         
 
         
-        printf( "Auto-generated %d transitions based on pattern categories\n", 
+        printf( "Auto-generated %d transitions based on pattern categories\n",
                 records.size() - numRecords );
         
         numRecords = records.size();
@@ -1467,9 +1503,10 @@ void initTransBankFinish() {
                 }
             }
 
+
         for( int t=0; t<transToDelete.size(); t++ ) {
             TransRecord *tr = transToDelete.getElementDirect( t );
-                    
+
             deleteTransFromBank( tr->actor, tr->target,
                                  tr->lastUseActor,
                                  tr->lastUseTarget,
@@ -1477,9 +1514,10 @@ void initTransBankFinish() {
             numRemoved++;
             }
 
+
         for( int t=0; t<transToAdd.size(); t++ ) {
             TransRecord *newTrans = transToAdd.getElement( t );
-                    
+
             addTrans( newTrans->actor,
                       newTrans->target,
                       newTrans->newActor,
@@ -1505,6 +1543,7 @@ void initTransBankFinish() {
                       newTrans->contTransFlag );
             numGenerated++;
             }
+
 
         printf( "Auto-generated %d transitions based on used objects, "
                 "%d removed in the process.\n", 
@@ -1685,10 +1724,10 @@ void initTransBankFinish() {
         autoGenerateUsedObjectTransitions ||
         autoGenerateGenericUseTransitions ||
         autoGenerateCategoryTransitions ) {
-        
+
         regenUsesAndProducesMaps();
         }
-    
+
 
 
     regenerateDepthMap();
@@ -1711,7 +1750,9 @@ void freeTransBank() {
         }
     
     records.deleteAll();
-    
+    transIndex.clear();
+    transIndexValid = false;
+
     delete [] usesMap;
     delete [] producesMap;
     
@@ -2051,20 +2092,17 @@ TransRecord *getTrans( int inActor, int inTarget, char inLastUseActor,
         return NULL;
         }
     
-    int numRecords = usesMap[mapIndex].size();
-    
-    for( int i=0; i<numRecords; i++ ) {
-        
-        TransRecord *r = usesMap[mapIndex].getElementDirect(i);
-        
-        if( r->actor == inActor && r->target == inTarget &&
-            r->lastUseActor == inLastUseActor &&
-            r->lastUseTarget == inLastUseTarget ) {
-            return r;
-            }
+    if( ! transIndexValid ) {
+        rebuildTransIndex();
         }
-    
-    return NULL;
+
+    auto found = transIndex.find( transKey( inActor, inTarget,
+                                            inLastUseActor,
+                                            inLastUseTarget ) );
+    if( found == transIndex.end() ) {
+        return NULL;
+        }
+    return found->second;
     }
 
 
@@ -2709,6 +2747,12 @@ void addTrans( int inActor, int inTarget,
 
         records.push_back( t );
 
+        if( transIndexValid ) {
+            transIndex.emplace( transKey( inActor, inTarget,
+                                          inLastUseActor, inLastUseTarget ),
+                                t );
+            }
+
         if( inActor > 0 ) {
             usesMap[inActor].push_back( t );
             }
@@ -2802,7 +2846,7 @@ void addTrans( int inActor, int inTarget,
                 delete [] t->authorTag;
                 }
             t->authorTag = getAuthorHash();
-            
+
 
             if( inNewActor != 0 ) {
                 producesMap[inNewActor].push_back( t );
@@ -2998,7 +3042,11 @@ void deleteTransFromBank( int inActor, int inTarget,
         
 
         records.deleteElementEqualTo( t );
-        
+        if( transIndexValid ) {
+            transIndex.erase( transKey( inActor, inTarget,
+                                        inLastUseActor, inLastUseTarget ) );
+            }
+
         delete [] t->comment;
         
         if( t->authorTag != NULL ) {

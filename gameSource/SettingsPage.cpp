@@ -26,6 +26,7 @@
 
 
 extern Font *mainFont;
+extern char gameLoadingFinished();
 
 extern ExistingAccountPage *existingAccountPage;
 
@@ -334,6 +335,9 @@ void SettingsPage::actionPerformed( GUIComponent *inTarget ) {
             printf( "Relaunched... but did not exit?\n" );
             setSignal( "relaunchFailed" );
             }
+        }
+    else if( inTarget == &mDeleteCacheButton && ! gameLoadingFinished() ) {
+        // the banks are still reading these files in the background
         }
     else if( inTarget == &mDeleteCacheButton ) {
         const char *cacheDirs[] = {
@@ -726,7 +730,9 @@ void SettingsPage::makeActive( char inFresh ) {
         
         int tryCount = 0;
         
-        while( mTestSound.numSubSounds == 0 && tryCount < 10 ) {
+        // no test sound if the objects are still loading in the background
+        while( mTestSound.numSubSounds == 0 && tryCount < 10 &&
+               gameLoadingFinished() ) {
 
             int oID = getRandomPersonObject();
 

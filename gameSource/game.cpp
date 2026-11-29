@@ -89,6 +89,7 @@ CustomRandomSource randSource( 34957197 );
 
 #include "spriteBank.h"
 #include "objectBank.h"
+#include "authorship.h"
 #include "categoryBank.h"
 #include "importer.h"
 #include "transitionBank.h"
@@ -578,11 +579,14 @@ void freeDrawString() {
     }
 
 
-static void startSpriteLoading() {
+static char startSpriteLoading() {
     
     char rebuilding;
 
     loadingTotalStartTime = loadingPhaseStartTime = Time::getCurrentTime();
+
+    // auto-generation during loading asks for this tens of thousands of times
+    beginAuthorHashCache();
 
     // game needs to compute hashes for mod loading
     int numSprites =
@@ -602,8 +606,75 @@ static void startSpriteLoading() {
     if( loadingStepBatchSize < 1 ) {
         loadingStepBatchSize = 1;
         }
+
+    return rebuilding;
     }
 
+
+// Loading runs while the main menu is up.  Nothing that needs the banks
+// (LivingLifePage included) can be entered until it is done.
+static char loadingFinished = false;
+static char backgroundLoadActive = false;
+static char servicesInitDone = false;
+static char loadOverlayActive = false;
+
+
+char gameLoadingFinished() {
+    return loadingFinished;
+    }
+
+
+// the setup that follows the banks, but that the main menu already depends on
+static void startupServicesInit() {
+    if( servicesInitDone ) {
+        return;
+        }
+    servicesInitDone = true;
+
+    initEmotion();
+    initPhotos();
+    initPhotoCache();
+    
+    initLifeTokens();
+    initFitnessScore();
+    
+    initMusicPlayer();
+    setMusicLoudness( musicLoudness );
+    
+    mapPullMode = 
+        SettingsManager::getIntSetting( "mapPullMode", 0 );
+    autoLogIn = 
+        SettingsManager::getIntSetting( "autoLogIn", 0 );
+
+    if( userEmail == NULL || accountKey == NULL ) {
+        autoLogIn = false;
+        }
+    }
+
+
+
+
+// Loading continues behind the main menu when this is on, and entering the
+// game waits for it.  settings/earlyMenu.ini = 0 goes back to the loading screen.
+// A cache rebuild takes minutes, nobody should sit in the menu or log in for that.
+static void beginLoading() {
+    char rebuilding = startSpriteLoading();
+    loadingStarted = true;
+
+    if( ! rebuilding && SettingsManager::getIntSetting( "earlyMenu", 1 ) ) {
+        startupServicesInit();
+        backgroundLoadActive = true;
+        loadOverlayActive = true;
+
+        // it can connect and log in while the banks load, it just can't
+        // process anything the server sends after that
+        livingLifePage = new LivingLifePage();
+        currentGamePage = existingAccountPage;
+        }
+    else {
+        currentGamePage = loadingPage;
+        }
+    }
 
 
 void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
@@ -889,10 +960,7 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
         currentGamePage = getAHAPVersionPage;    
         }
     else {
-        startSpriteLoading();
-            
-        loadingStarted = true;
-        currentGamePage = loadingPage;
+        beginLoading();
         }
     
     //testPage = new TestPage;
@@ -1531,6 +1599,383 @@ void startTutorial(int tutNumber, char clearTwinCode = 1) {
     startConnecting();
 }
 
+// Called when a phase finds out its cache has to be rebuilt.  If the menu is
+// already up, put the loading screen back, a rebuild takes far too long to
+// wait in the menu or in a login.
+static void rebuildDetected( char inRebuilding ) {
+    if( ! inRebuilding || ! backgroundLoadActive ) {
+        return;
+        }
+
+    printf( "A cache needs rebuilding, back to the loading screen\n" );
+
+    backgroundLoadActive = false;
+    loadOverlayActive = false;
+
+    if( currentGamePage != loadingPage ) {
+        if( currentGamePage == livingLifePage && livingLifePage != NULL ) {
+            livingLifePage->abortEarlyLogin();
+            }
+        currentGamePage = loadingPage;
+        currentGamePage->base_makeActive( true );
+        }
+    }
+
+
+// one slice of loading, called every frame until loadingFinished
+static void stepLoading() {
+            switch( loadingPhase ) {
+                case 0: {
+                    float progress;
+                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
+                        progress = initSpriteBankStep();
+                        loadingPage->setCurrentProgress( progress );
+                        }
+                    
+                    if( progress == 1.0 ) {
+                        initSpriteBankFinish();
+                        printf( "Finished loading sprite bank in %f sec\n",
+                                Time::getCurrentTime() -
+                                loadingPhaseStartTime );
+
+                        loadingPhaseStartTime = Time::getCurrentTime();
+      
+                        char rebuilding;
+
+                        // compute hashes for mod loading
+                        int numSounds = initSoundBankStart( &rebuilding,
+                                                            true );
+                        rebuildDetected( rebuilding );
+
+                        if( rebuilding ) {
+                            loadingPage->setCurrentPhase( 
+                                translate( "soundsRebuild" ) );
+                            }
+                        else {
+                            loadingPage->setCurrentPhase(
+                                translate( "sounds" ) );
+                            }
+
+                        loadingPage->setCurrentProgress( 0 );
+                        
+                            
+                        loadingStepBatchSize = numSounds / numLoadingSteps;
+                        
+                        if( loadingStepBatchSize < 1 ) {
+                            loadingStepBatchSize = 1;
+                            }
+                        
+                        loadingPhase ++;
+                        }
+                    break;
+                    }
+                case 1: {
+                    float progress;
+                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
+                        progress = initSoundBankStep();
+                        loadingPage->setCurrentProgress( progress );
+                        }
+                    
+                    if( progress == 1.0 ) {
+                        initSoundBankFinish();
+                        printf( "Finished loading sound bank in %f sec\n",
+                                Time::getCurrentTime() -
+                                loadingPhaseStartTime );
+
+                        loadingPhaseStartTime = Time::getCurrentTime();
+                        
+                        char rebuilding;
+                        
+                        int numAnimations =
+                            initAnimationBankStart( &rebuilding );
+                        rebuildDetected( rebuilding );
+                        
+                        if( rebuilding ) {
+                            loadingPage->setCurrentPhase( 
+                                translate( "animationsRebuild" ) );
+                            }
+                        else {
+                            loadingPage->setCurrentPhase(
+                                translate( "animations" ) );
+                            }
+                        loadingPage->setCurrentProgress( 0 );
+                        
+
+                        loadingStepBatchSize = numAnimations / numLoadingSteps;
+                        
+                        if( loadingStepBatchSize < 1 ) {
+                            loadingStepBatchSize = 1;
+                            }
+                        
+                        loadingPhase ++;
+                        }
+                    break;
+                    }
+                case 2: {
+                    float progress;
+                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
+                        progress = initAnimationBankStep();
+                        loadingPage->setCurrentProgress( progress );
+                        }
+                    
+                    if( progress == 1.0 ) {
+                        initAnimationBankFinish();
+                        printf( "Finished loading animation bank in %f sec\n",
+                                Time::getCurrentTime() - 
+                                loadingPhaseStartTime );
+                        loadingPhaseStartTime = Time::getCurrentTime();
+
+                        char rebuilding;
+                        
+                        int numObjects =
+                            initObjectBankStart( &rebuilding, true, true );
+                        rebuildDetected( rebuilding );
+                        
+                        if( rebuilding ) {
+                            loadingPage->setCurrentPhase(
+                                translate( "objectsRebuild" ) );
+                            }
+                        else {
+                            loadingPage->setCurrentPhase( 
+                                translate( "objects" ) );
+                            }
+                        loadingPage->setCurrentProgress( 0 );
+                        
+
+                        loadingStepBatchSize = numObjects / numLoadingSteps;
+                        
+                        if( loadingStepBatchSize < 1 ) {
+                            loadingStepBatchSize = 1;
+                            }
+
+                        loadingPhase ++;
+                        }
+                    break;
+                    }
+                case 3: {
+                    float progress;
+                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
+                        progress = initObjectBankStep();
+                        loadingPage->setCurrentProgress( progress );
+                        }
+                    
+                    if( progress == 1.0 ) {
+                        initObjectBankFinish();
+                        printf( "Finished loading object bank in %f sec\n",
+                                Time::getCurrentTime() - 
+                                loadingPhaseStartTime );
+                        loadingPhaseStartTime = Time::getCurrentTime();
+
+                        int numModBlocks = initModLoaderStart();
+                        
+                        loadingPage->setCurrentPhase( translate( "mods" ) );
+                        loadingPage->setCurrentProgress( 0 );
+                        
+
+                        loadingStepBatchSize = numModBlocks / numLoadingSteps;
+                        
+                        if( loadingStepBatchSize < 1 ) {
+                            loadingStepBatchSize = 1;
+                            }
+
+                        loadingPhase ++;
+                        }
+                    break;
+                    }
+                // YummyLife: Phexessories must be loaded after objects and animations are loaded (They are attached to the end and tracked separately)
+                case 4: {
+                    if(!HetuwMod::bAllowPhexAccessories) {
+                        printf( "Skipping loading Phexessories (disabled in config)\n");
+                        loadingPhase ++;
+                        break;
+                    }
+                    // YummyLife: Phexessories use OHOL sprite IDs, and some of those don't
+                    // exist in 2HOL, which crashes anything that draws them (like the VOG picker)
+                    if(tholCompat) {
+                        printf( "Skipping loading Phexessories (not supported in 2HOL mode)\n");
+                        loadingPhase ++;
+                        break;
+                    }
+                    printf( "Started loading Phexessories\n");
+                    initYummyPhexessoriesObjects("YummyLiveResources/Phexessories");
+                    initYummyPhexessoriesAnimations("YummyLiveResources/Phexessories", getYummyObjectsBeginID());
+                    printf( "Finished loading Phexessories in %f sec\n",
+                            Time::getCurrentTime() -
+                            loadingPhaseStartTime );
+                    loadingPhaseStartTime = Time::getCurrentTime();
+                    loadingPhase ++;
+                    break;
+                    }
+                case 5: {
+                    float progress;
+                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
+                        progress = initModLoaderStep();
+                        loadingPage->setCurrentProgress( progress );
+                        }
+                    
+                    if( progress == 1.0 ) {
+                        initModLoaderFinish();
+                        
+                        // mods load sounds which may need reverbs applied
+                        doneApplyingReverb();
+                        
+                        printf( "Finished loading mods in %f sec\n",
+                                Time::getCurrentTime() - 
+                                loadingPhaseStartTime );
+                        loadingPhaseStartTime = Time::getCurrentTime();
+
+                        char rebuilding;
+                        
+                        int numCats =
+                            initCategoryBankStart( &rebuilding );
+                        rebuildDetected( rebuilding );
+                        
+                        if( rebuilding ) {
+                            loadingPage->setCurrentPhase(
+                                translate( "categoriesRebuild" ) );
+                            }
+                        else {
+                            loadingPage->setCurrentPhase( 
+                                translate( "categories" ) );
+                            }
+                        loadingPage->setCurrentProgress( 0 );
+                        
+
+                        loadingStepBatchSize = numCats / numLoadingSteps;
+                        
+                        if( loadingStepBatchSize < 1 ) {
+                            loadingStepBatchSize = 1;
+                            }
+
+                        loadingPhase ++;
+                        }
+                    break;
+                    }
+                case 6: {
+                    float progress;
+                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
+                        progress = initCategoryBankStep();
+                        loadingPage->setCurrentProgress( progress );
+                        }
+                    
+                    if( progress == 1.0 ) {
+                        initCategoryBankFinish();
+                        printf( "Finished loading category bank in %f sec\n",
+                                Time::getCurrentTime() - 
+                                loadingPhaseStartTime );
+                        loadingPhaseStartTime = Time::getCurrentTime();
+
+                        char rebuilding;
+                        
+                        // true to auto-generate concrete transitions
+                        // for all abstract category transitions
+                        int numTrans =
+                            initTransBankStart( &rebuilding, true, true, true,
+                                                true );
+                        rebuildDetected( rebuilding );
+                        
+                        if( rebuilding ) {
+                            loadingPage->setCurrentPhase(
+                                translate( "transitionsRebuild" ) );
+                            }
+                        else {
+                            loadingPage->setCurrentPhase( 
+                                translate( "transitions" ) );
+                            }
+                        loadingPage->setCurrentProgress( 0 );
+                        
+
+                        loadingStepBatchSize = numTrans / numLoadingSteps;
+                        
+                        if( loadingStepBatchSize < 1 ) {
+                            loadingStepBatchSize = 1;
+                            }
+
+                        loadingPhase ++;
+                        }
+                    break;
+                    }
+                case 7: {
+                    float progress;
+                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
+                        progress = initTransBankStep();
+                        loadingPage->setCurrentProgress( progress );
+                        }
+                    
+                    if( progress == 1.0 ) {
+                        initTransBankFinish();
+                        printf( "Finished loading transition bank in %f sec\n",
+                                Time::getCurrentTime() - 
+                                loadingPhaseStartTime );
+                        
+                        loadingPhaseStartTime = Time::getCurrentTime();
+
+                        loadingPage->setCurrentPhase( 
+                            translate( "groundTextures" ) );
+
+                        loadingPage->setCurrentProgress( 0 );
+                        
+                        initGroundSpritesStart();
+
+                        loadingStepBatchSize = 1;
+                        
+
+                        loadingPhase ++;
+                        }
+                    break;
+                    }
+                case 8: {
+                    float progress;
+                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
+                        progress = initGroundSpritesStep();
+                        loadingPage->setCurrentProgress( progress );
+                        }
+                    
+                    if( progress == 1.0 ) {
+                        initGroundSpritesFinish();
+                        printf( "Finished loading ground sprites in %f sec\n",
+                                Time::getCurrentTime() - 
+                                loadingPhaseStartTime );
+                        
+                        loadingPhaseStartTime = Time::getCurrentTime();
+
+                        
+                        initLiveObjectSet();
+
+                        loadingPhaseStartTime = Time::getCurrentTime();
+
+                        if( livingLifePage == NULL ) {
+                            livingLifePage = new LivingLifePage();
+                            }
+                        livingLifePage->banksLoaded();
+
+                        loadingPhase ++;
+                        }
+                    break;
+                    }
+                default:
+                    // NOW game engine can start measuring frame rate
+                    loadingComplete();
+                    endAuthorHashCache();
+                    printf( "Finished all loading in %f sec\n",
+                            Time::getCurrentTime() -
+                            loadingTotalStartTime );
+
+
+                    startupServicesInit();
+
+                    loadingFinished = true;
+                    backgroundLoadActive = false;
+
+                    if( currentGamePage == loadingPage ) {
+                        currentGamePage = existingAccountPage;
+                        currentGamePage->base_makeActive( true );
+                        }
+                }
+    }
+
+
+
 void drawFrame( char inUpdate ) {    
 
 	HetuwMod::gameStep();
@@ -1693,6 +2138,10 @@ void drawFrame( char inUpdate ) {
         currentGamePage->base_step();
 
 
+        if( backgroundLoadActive && currentGamePage != loadingPage ) {
+            stepLoading();
+            }
+
         if( currentGamePage == getAHAPVersionPage ) {
             if( getAHAPVersionPage->isResponseReady() ) {
                 
@@ -1765,11 +2214,8 @@ void drawFrame( char inUpdate ) {
                     
                         if( ! loadingStarted ) {
                             
-                            startSpriteLoading();
-                            
-                            loadingStarted = true;
-                            currentGamePage = loadingPage;
-                            currentGamePage->base_makeActive( true );
+                            beginLoading();
+currentGamePage->base_makeActive( true );
                             }
                         else {
                             // already loaded?
@@ -1786,12 +2232,8 @@ void drawFrame( char inUpdate ) {
                         "Failed to fetch ahapVersion from server." );
                     
                     if( !loadingStarted ) {
-                        startSpriteLoading();
-                            
-                        loadingStarted = true;
-                        
-                        currentGamePage = loadingPage;
-                        currentGamePage->base_makeActive( true );
+                        beginLoading();
+currentGamePage->base_makeActive( true );
                         }
                     else {
                         // maybe failure to get version number occurred
@@ -1837,366 +2279,13 @@ void drawFrame( char inUpdate ) {
                 
                 updateDataVersionNumber();
                 
-                startSpriteLoading();
-                
-                loadingStarted = true;
-                currentGamePage = loadingPage;
-                currentGamePage->base_makeActive( true );            
+                beginLoading();
+currentGamePage->base_makeActive( true );            
                 }
             }
         else if( currentGamePage == loadingPage ) {
             
-            switch( loadingPhase ) {
-                case 0: {
-                    float progress;
-                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
-                        progress = initSpriteBankStep();
-                        loadingPage->setCurrentProgress( progress );
-                        }
-                    
-                    if( progress == 1.0 ) {
-                        initSpriteBankFinish();
-                        printf( "Finished loading sprite bank in %f sec\n",
-                                Time::getCurrentTime() -
-                                loadingPhaseStartTime );
-
-                        loadingPhaseStartTime = Time::getCurrentTime();
-      
-                        char rebuilding;
-
-                        // compute hashes for mod loading
-                        int numSounds = initSoundBankStart( &rebuilding,
-                                                            true );
-
-                        if( rebuilding ) {
-                            loadingPage->setCurrentPhase( 
-                                translate( "soundsRebuild" ) );
-                            }
-                        else {
-                            loadingPage->setCurrentPhase(
-                                translate( "sounds" ) );
-                            }
-
-                        loadingPage->setCurrentProgress( 0 );
-                        
-                            
-                        loadingStepBatchSize = numSounds / numLoadingSteps;
-                        
-                        if( loadingStepBatchSize < 1 ) {
-                            loadingStepBatchSize = 1;
-                            }
-                        
-                        loadingPhase ++;
-                        }
-                    break;
-                    }
-                case 1: {
-                    float progress;
-                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
-                        progress = initSoundBankStep();
-                        loadingPage->setCurrentProgress( progress );
-                        }
-                    
-                    if( progress == 1.0 ) {
-                        initSoundBankFinish();
-                        printf( "Finished loading sound bank in %f sec\n",
-                                Time::getCurrentTime() -
-                                loadingPhaseStartTime );
-
-                        loadingPhaseStartTime = Time::getCurrentTime();
-                        
-                        char rebuilding;
-                        
-                        int numAnimations = 
-                            initAnimationBankStart( &rebuilding );
-                        
-                        if( rebuilding ) {
-                            loadingPage->setCurrentPhase( 
-                                translate( "animationsRebuild" ) );
-                            }
-                        else {
-                            loadingPage->setCurrentPhase(
-                                translate( "animations" ) );
-                            }
-                        loadingPage->setCurrentProgress( 0 );
-                        
-
-                        loadingStepBatchSize = numAnimations / numLoadingSteps;
-                        
-                        if( loadingStepBatchSize < 1 ) {
-                            loadingStepBatchSize = 1;
-                            }
-                        
-                        loadingPhase ++;
-                        }
-                    break;
-                    }
-                case 2: {
-                    float progress;
-                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
-                        progress = initAnimationBankStep();
-                        loadingPage->setCurrentProgress( progress );
-                        }
-                    
-                    if( progress == 1.0 ) {
-                        initAnimationBankFinish();
-                        printf( "Finished loading animation bank in %f sec\n",
-                                Time::getCurrentTime() - 
-                                loadingPhaseStartTime );
-                        loadingPhaseStartTime = Time::getCurrentTime();
-
-                        char rebuilding;
-                        
-                        int numObjects = 
-                            initObjectBankStart( &rebuilding, true, true );
-                        
-                        if( rebuilding ) {
-                            loadingPage->setCurrentPhase(
-                                translate( "objectsRebuild" ) );
-                            }
-                        else {
-                            loadingPage->setCurrentPhase( 
-                                translate( "objects" ) );
-                            }
-                        loadingPage->setCurrentProgress( 0 );
-                        
-
-                        loadingStepBatchSize = numObjects / numLoadingSteps;
-                        
-                        if( loadingStepBatchSize < 1 ) {
-                            loadingStepBatchSize = 1;
-                            }
-
-                        loadingPhase ++;
-                        }
-                    break;
-                    }
-                case 3: {
-                    float progress;
-                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
-                        progress = initObjectBankStep();
-                        loadingPage->setCurrentProgress( progress );
-                        }
-                    
-                    if( progress == 1.0 ) {
-                        initObjectBankFinish();
-                        printf( "Finished loading object bank in %f sec\n",
-                                Time::getCurrentTime() - 
-                                loadingPhaseStartTime );
-                        loadingPhaseStartTime = Time::getCurrentTime();
-
-                        int numModBlocks = initModLoaderStart();
-                        
-                        loadingPage->setCurrentPhase( translate( "mods" ) );
-                        loadingPage->setCurrentProgress( 0 );
-                        
-
-                        loadingStepBatchSize = numModBlocks / numLoadingSteps;
-                        
-                        if( loadingStepBatchSize < 1 ) {
-                            loadingStepBatchSize = 1;
-                            }
-
-                        loadingPhase ++;
-                        }
-                    break;
-                    }
-                // YummyLife: Phexessories must be loaded after objects and animations are loaded (They are attached to the end and tracked separately)
-                case 4: {
-                    if(!HetuwMod::bAllowPhexAccessories) {
-                        printf( "Skipping loading Phexessories (disabled in config)\n");
-                        loadingPhase ++;
-                        break;
-                    }
-                    // YummyLife: Phexessories use OHOL sprite IDs, and some of those don't
-                    // exist in 2HOL, which crashes anything that draws them (like the VOG picker)
-                    if(tholCompat) {
-                        printf( "Skipping loading Phexessories (not supported in 2HOL mode)\n");
-                        loadingPhase ++;
-                        break;
-                    }
-                    printf( "Started loading Phexessories\n");
-                    initYummyPhexessoriesObjects("YummyLiveResources/Phexessories");
-                    initYummyPhexessoriesAnimations("YummyLiveResources/Phexessories", getYummyObjectsBeginID());
-                    printf( "Finished loading Phexessories in %f sec\n",
-                            Time::getCurrentTime() -
-                            loadingPhaseStartTime );
-                    loadingPhaseStartTime = Time::getCurrentTime();
-                    loadingPhase ++;
-                    break;
-                    }
-                case 5: {
-                    float progress;
-                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
-                        progress = initModLoaderStep();
-                        loadingPage->setCurrentProgress( progress );
-                        }
-                    
-                    if( progress == 1.0 ) {
-                        initModLoaderFinish();
-                        
-                        // mods load sounds which may need reverbs applied
-                        doneApplyingReverb();
-                        
-                        printf( "Finished loading mods in %f sec\n",
-                                Time::getCurrentTime() - 
-                                loadingPhaseStartTime );
-                        loadingPhaseStartTime = Time::getCurrentTime();
-
-                        char rebuilding;
-                        
-                        int numCats = 
-                            initCategoryBankStart( &rebuilding );
-                        
-                        if( rebuilding ) {
-                            loadingPage->setCurrentPhase(
-                                translate( "categoriesRebuild" ) );
-                            }
-                        else {
-                            loadingPage->setCurrentPhase( 
-                                translate( "categories" ) );
-                            }
-                        loadingPage->setCurrentProgress( 0 );
-                        
-
-                        loadingStepBatchSize = numCats / numLoadingSteps;
-                        
-                        if( loadingStepBatchSize < 1 ) {
-                            loadingStepBatchSize = 1;
-                            }
-
-                        loadingPhase ++;
-                        }
-                    break;
-                    }
-                case 6: {
-                    float progress;
-                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
-                        progress = initCategoryBankStep();
-                        loadingPage->setCurrentProgress( progress );
-                        }
-                    
-                    if( progress == 1.0 ) {
-                        initCategoryBankFinish();
-                        printf( "Finished loading category bank in %f sec\n",
-                                Time::getCurrentTime() - 
-                                loadingPhaseStartTime );
-                        loadingPhaseStartTime = Time::getCurrentTime();
-
-                        char rebuilding;
-                        
-                        // true to auto-generate concrete transitions
-                        // for all abstract category transitions
-                        int numTrans = 
-                            initTransBankStart( &rebuilding, true, true, true,
-                                                true );
-                        
-                        if( rebuilding ) {
-                            loadingPage->setCurrentPhase(
-                                translate( "transitionsRebuild" ) );
-                            }
-                        else {
-                            loadingPage->setCurrentPhase( 
-                                translate( "transitions" ) );
-                            }
-                        loadingPage->setCurrentProgress( 0 );
-                        
-
-                        loadingStepBatchSize = numTrans / numLoadingSteps;
-                        
-                        if( loadingStepBatchSize < 1 ) {
-                            loadingStepBatchSize = 1;
-                            }
-
-                        loadingPhase ++;
-                        }
-                    break;
-                    }
-                case 7: {
-                    float progress;
-                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
-                        progress = initTransBankStep();
-                        loadingPage->setCurrentProgress( progress );
-                        }
-                    
-                    if( progress == 1.0 ) {
-                        initTransBankFinish();
-                        printf( "Finished loading transition bank in %f sec\n",
-                                Time::getCurrentTime() - 
-                                loadingPhaseStartTime );
-                        
-                        loadingPhaseStartTime = Time::getCurrentTime();
-
-                        loadingPage->setCurrentPhase( 
-                            translate( "groundTextures" ) );
-
-                        loadingPage->setCurrentProgress( 0 );
-                        
-                        initGroundSpritesStart();
-
-                        loadingStepBatchSize = 1;
-                        
-
-                        loadingPhase ++;
-                        }
-                    break;
-                    }
-                case 8: {
-                    float progress;
-                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
-                        progress = initGroundSpritesStep();
-                        loadingPage->setCurrentProgress( progress );
-                        }
-                    
-                    if( progress == 1.0 ) {
-                        initGroundSpritesFinish();
-                        printf( "Finished loading ground sprites in %f sec\n",
-                                Time::getCurrentTime() - 
-                                loadingPhaseStartTime );
-                        
-                        loadingPhaseStartTime = Time::getCurrentTime();
-
-                        
-                        initLiveObjectSet();
-
-                        loadingPhaseStartTime = Time::getCurrentTime();
-
-                        livingLifePage = new LivingLifePage();
-                    
-                        loadingPhase ++;
-                        }
-                    break;
-                    }
-                default:
-                    // NOW game engine can start measuring frame rate
-                    loadingComplete();
-                    printf( "Finished all loading in %f sec\n",
-                            Time::getCurrentTime() -
-                            loadingTotalStartTime );
-
-
-                    initEmotion();
-                    initPhotos();
-                    initPhotoCache();
-                    
-                    initLifeTokens();
-                    initFitnessScore();
-                    
-                    initMusicPlayer();
-                    setMusicLoudness( musicLoudness );
-                    
-                    mapPullMode = 
-                        SettingsManager::getIntSetting( "mapPullMode", 0 );
-                    autoLogIn = 
-                        SettingsManager::getIntSetting( "autoLogIn", 0 );
-
-                    if( userEmail == NULL || accountKey == NULL ) {
-                        autoLogIn = false;
-                        }
-
-                    currentGamePage = existingAccountPage;
-                    currentGamePage->base_makeActive( true );
-                }
+            stepLoading();
             }
         else if( currentGamePage == settingsPage ) {
             if( settingsPage->checkSignal( "back" ) ) {
@@ -2413,8 +2502,7 @@ void drawFrame( char inUpdate ) {
                 
                 			char *message = autoSprintf( translate( "versionMismatch" ),
                                              versionNumber,
-                                             livingLifePage->
-                                             getRequiredVersion() );
+                                             requiredVersion );
 
                 			if( SettingsManager::getIntSetting( "useCustomServer", 0 ) ) {
                     			existingAccountPage->showDisableCustomServerButton( true );
@@ -2899,6 +2987,70 @@ void drawFrame( char inUpdate ) {
 
 
 
+// Loading continues behind every page until it is done.  Its usual bar, a
+// small one right along the bottom edge, keeps it visible without getting in
+// the way.  While logging in it moves up and says where the login is.
+static double loadingDoneFadeStart = -1;
+
+static void drawLoadingOverlay() {
+    if( ! loadOverlayActive ) {
+        return;
+        }
+    if( currentGamePage == loadingPage ) {
+        // it is the loading screen already
+        return;
+        }
+
+    float fade = 1;
+
+    if( loadingFinished ) {
+        if( loadingDoneFadeStart < 0 ) {
+            loadingDoneFadeStart = game_getCurrentTime();
+            }
+        fade = 1 - (float)( ( game_getCurrentTime() - loadingDoneFadeStart )
+                            / 0.8 );
+        if( fade <= 0 ) {
+            loadingDoneFadeStart = -1;
+            loadOverlayActive = false;
+            return;
+            }
+        }
+
+    if( currentGamePage == livingLifePage && livingLifePage != NULL ) {
+        int loginState = livingLifePage->getLoginState();
+
+        const char *status = "Connecting...";
+        if( loginState == 1 ) {
+            status = "Logging in...";
+            }
+        else if( loginState == 2 ) {
+            status = "Logged in - still loading resources";
+            }
+        if( loadingFinished ) {
+            status = "Logged in";
+            }
+
+        doublePair barPos = { lastScreenViewCenter.x,
+                              lastScreenViewCenter.y - 210 };
+
+        loadingPage->drawBar( barPos, 200, 20, true, fade );
+
+        doublePair textPos = { barPos.x, barPos.y + 56 };
+        setDrawColor( 1, 1, 1, fade );
+        smallFont->drawString( status, textPos, alignCenter );
+        setDrawColor( 1, 1, 1, 1 );
+        }
+    else {
+        // just under where the default view ends, name above the bar
+        doublePair barPos = { lastScreenViewCenter.x,
+                              lastScreenViewCenter.y - viewHeight / 2 + 8 };
+
+        loadingPage->drawBar( barPos, 160, 8, true, 0.85 * fade );
+        }
+    }
+
+
+
 void drawFrameNoUpdate( char inUpdate ) {
 
     // YummyLife: the frozen world is only kept behind the pages that make up
@@ -2942,6 +3094,8 @@ void drawFrameNoUpdate( char inUpdate ) {
     if( currentGamePage != NULL ) {
         currentGamePage->base_draw( lastScreenViewCenter, viewWidth );
         }
+
+    drawLoadingOverlay();
     }
 
 
