@@ -13,14 +13,17 @@
 // A simple drop-down list.
 //
 // Closed, it shows the currently selected item in a box with an arrow.
-// Clicking it opens a list below the box.  Clicking an item selects it
+// Clicking it opens a list.  Clicking an item selects it
 // (and fires an action), clicking anywhere else just closes the list.
+//
+// Items can be flagged as headers:  section labels that are drawn dimmed,
+// can't be selected, and are skipped by the arrow keys.
+//
+// The list can open downward (default) or upward, for drop-downs that
+// live near the bottom of the screen.
 //
 // While open, it hogs all mouse events so that nothing underneath gets
 // clicked by accident.
-//
-// Draws its open list as part of its own draw() call, so add it to its
-// parent AFTER any components that the open list might overlap.
 //
 // inX, inY is the center of the closed box.
 class DropDownSet : public PageComponent, public ActionListenerList {
@@ -28,21 +31,51 @@ class DropDownSet : public PageComponent, public ActionListenerList {
     public:
 
         // inWide <= 0 to auto-size to the widest item
+        // inIsHeader can be NULL, or an array of inNumItems flags
         DropDownSet( Font *inDisplayFont, double inX, double inY,
                      int inNumItems, const char **inItemNames,
-                     double inWide = -1 );
+                     double inWide = -1,
+                     const char *inIsHeader = NULL );
 
 
         ~DropDownSet();
 
 
+        // Replaces all items.  Closes the list and clears the selection
+        // (-1), so call setSelectedItem afterward.
+        // inIsHeader can be NULL, or an array of inNumItems flags
+        void setItems( int inNumItems, const char **inItemNames,
+                       const char *inIsHeader = NULL );
+
+
+        // -1 if nothing is selected
         int getSelectedItem();
 
-        // does not fire an action
+        // -1 for nothing selected.  Headers can't be selected.
+        // Does not fire an action
         void setSelectedItem( int inIndex );
 
-        // text of selected item, destroyed by DropDownSet
+        // text of selected item (or the placeholder if nothing is
+        // selected), destroyed by DropDownSet
         const char *getSelectedItemName();
+
+        // shown in the closed box when nothing is selected
+        void setPlaceholder( const char *inPlaceholder );
+
+        // If set, the closed box always shows this text (like "Select
+        // preset") instead of the selected item, so it doesn't look like
+        // a text field.  The open list still marks the selected item.
+        // NULL to go back to showing the selected item.
+        void setClosedLabel( const char *inLabel );
+
+
+        // height of the closed box and of each row in the open list
+        void setRowHeight( double inRowHeight );
+
+        // true to have the list open above the box instead of below
+        void setOpenUpward( char inOpenUpward ) {
+            mOpenUpward = inOpenUpward;
+            }
 
 
         char isOpen() {
@@ -62,7 +95,7 @@ class DropDownSet : public PageComponent, public ActionListenerList {
         void setDeferListDraw( char inDefer ) {
             mDeferListDraw = inDefer;
             }
-        
+
         void drawOpenList();
 
 
@@ -105,19 +138,36 @@ class DropDownSet : public PageComponent, public ActionListenerList {
         // center y of a list row, relative to our center
         double getRowCenterY( int inIndex );
 
+        // next selectable (non-header) item from inFrom, stepping by
+        // inStep (+1 or -1), or -1 if there isn't one
+        int findSelectable( int inFrom, int inStep );
+
+        void freeItems();
+
+        void computeAutoWidth();
+
+        void drawList();
+
 
         Font *mDisplayFont;
 
         int mNumItems;
 
         char **mItemNames;
+        char *mIsHeader;
+
+        char *mPlaceholder;
+        char *mClosedLabel;
 
         double mWide;
+        char mAutoWide;
+
         double mRowHigh;
         double mPixWidth;
 
         char mActive;
         char mOpen;
+        char mOpenUpward;
 
         int mSelectedItem;
 
@@ -127,10 +177,8 @@ class DropDownSet : public PageComponent, public ActionListenerList {
 
         // header hover
         char mHeaderHover;
-        
+
         char mDeferListDraw;
-        
-        void drawList();
     };
 
 

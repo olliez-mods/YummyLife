@@ -21,44 +21,126 @@ static const double arrowInset = 28;
 
 DropDownSet::DropDownSet( Font *inDisplayFont, double inX, double inY,
                           int inNumItems, const char **inItemNames,
-                          double inWide )
+                          double inWide,
+                          const char *inIsHeader )
         : PageComponent( inX, inY ),
           mDisplayFont( inDisplayFont ),
-          mNumItems( inNumItems ),
-          mItemNames( new char *[ inNumItems ] ),
+          mNumItems( 0 ),
+          mItemNames( NULL ),
+          mIsHeader( NULL ),
+          mPlaceholder( stringDuplicate( "" ) ),
+          mClosedLabel( NULL ),
           mWide( inWide ),
+          mAutoWide( inWide <= 0 ),
           mRowHigh( inDisplayFont->getFontHeight() * 1.5 ),
           mPixWidth( inDisplayFont->getFontHeight() / 8 ),
           mActive( true ),
           mOpen( false ),
+          mOpenUpward( false ),
           mSelectedItem( 0 ),
           mHighlightRow( -1 ),
           mHeaderHover( false ),
           mDeferListDraw( false ) {
 
-    double widest = 0;
+    setItems( inNumItems, inItemNames, inIsHeader );
 
-    for( int i=0; i<mNumItems; i++ ) {
-        mItemNames[i] = stringDuplicate( inItemNames[i] );
-
-        double w = mDisplayFont->measureString( mItemNames[i] );
-        if( w > widest ) {
-            widest = w;
-            }
-        }
-
-    if( mWide <= 0 ) {
-        mWide = widest + 2 * textPadding + arrowSpace;
-        }
+    // default to first selectable item
+    mSelectedItem = findSelectable( 0, 1 );
     }
 
 
 
 DropDownSet::~DropDownSet() {
+    freeItems();
+    delete [] mPlaceholder;
+
+    if( mClosedLabel != NULL ) {
+        delete [] mClosedLabel;
+        }
+    }
+
+
+
+void DropDownSet::freeItems() {
     for( int i=0; i<mNumItems; i++ ) {
         delete [] mItemNames[i];
         }
-    delete [] mItemNames;
+    if( mItemNames != NULL ) {
+        delete [] mItemNames;
+        }
+    if( mIsHeader != NULL ) {
+        delete [] mIsHeader;
+        }
+    mItemNames = NULL;
+    mIsHeader = NULL;
+    mNumItems = 0;
+    }
+
+
+
+void DropDownSet::computeAutoWidth() {
+    if( ! mAutoWide ) {
+        return;
+        }
+
+    double widest = 0;
+
+    for( int i=0; i<mNumItems; i++ ) {
+        double w = mDisplayFont->measureString( mItemNames[i] );
+        if( w > widest ) {
+            widest = w;
+            }
+        }
+    mWide = widest + 2 * textPadding + arrowSpace;
+    }
+
+
+
+void DropDownSet::setItems( int inNumItems, const char **inItemNames,
+                            const char *inIsHeader ) {
+    close();
+
+    freeItems();
+
+    mNumItems = inNumItems;
+    mItemNames = new char *[ mNumItems ];
+    mIsHeader = new char[ mNumItems ];
+
+    for( int i=0; i<mNumItems; i++ ) {
+        mItemNames[i] = stringDuplicate( inItemNames[i] );
+        mIsHeader[i] = ( inIsHeader != NULL && inIsHeader[i] );
+        }
+
+    mSelectedItem = -1;
+    mHighlightRow = -1;
+
+    computeAutoWidth();
+    }
+
+
+
+void DropDownSet::setPlaceholder( const char *inPlaceholder ) {
+    delete [] mPlaceholder;
+    mPlaceholder = stringDuplicate( inPlaceholder );
+    }
+
+
+
+void DropDownSet::setClosedLabel( const char *inLabel ) {
+    if( mClosedLabel != NULL ) {
+        delete [] mClosedLabel;
+        mClosedLabel = NULL;
+        }
+
+    if( inLabel != NULL ) {
+        mClosedLabel = stringDuplicate( inLabel );
+        }
+    }
+
+
+
+void DropDownSet::setRowHeight( double inRowHeight ) {
+    mRowHigh = inRowHeight;
     }
 
 
@@ -96,7 +178,10 @@ int DropDownSet::getSelectedItem() {
 
 
 void DropDownSet::setSelectedItem( int inIndex ) {
-    if( inIndex >= 0 && inIndex < mNumItems ) {
+    if( inIndex == -1 ) {
+        mSelectedItem = -1;
+        }
+    else if( inIndex >= 0 && inIndex < mNumItems && ! mIsHeader[inIndex] ) {
         mSelectedItem = inIndex;
         }
     }
@@ -104,10 +189,21 @@ void DropDownSet::setSelectedItem( int inIndex ) {
 
 
 const char *DropDownSet::getSelectedItemName() {
-    if( mNumItems == 0 ) {
-        return "";
+    if( mSelectedItem < 0 || mSelectedItem >= mNumItems ) {
+        return mPlaceholder;
         }
     return mItemNames[ mSelectedItem ];
+    }
+
+
+
+int DropDownSet::findSelectable( int inFrom, int inStep ) {
+    for( int i=inFrom; i>=0 && i<mNumItems; i+=inStep ) {
+        if( ! mIsHeader[i] ) {
+            return i;
+            }
+        }
+    return -1;
     }
 
 
@@ -117,6 +213,7 @@ void DropDownSet::open() {
         return;
         }
     mOpen = true;
+
     mHighlightRow = mSelectedItem;
 
     // block all clicks from reaching siblings while open
@@ -161,6 +258,10 @@ void DropDownSet::clearState() {
 
 
 double DropDownSet::getRowCenterY( int inIndex ) {
+    if( mOpenUpward ) {
+        // list sits above the header, first item at the top
+        return mRowHigh * ( mNumItems - inIndex );
+        }
     // list hangs below the header, rows touching
     return - mRowHigh * ( inIndex + 1 );
     }
@@ -195,9 +296,9 @@ void DropDownSet::pointerMove( float inX, float inY ) {
     mHeaderHover = ( row == -1 );
 
     if( mOpen ) {
-        // only change highlight when pointer is actually on a row, so
+        // only change highlight when pointer is on a selectable row, so
         // keyboard highlight doesn't vanish when pointer is idle elsewhere
-        if( row >= 0 ) {
+        if( row >= 0 && ! mIsHeader[row] ) {
             mHighlightRow = row;
             }
         }
@@ -217,10 +318,13 @@ void DropDownSet::pointerDown( float inX, float inY ) {
 
     // open:  we are hogging events, so every click arrives here
     if( row >= 0 ) {
-        choose( row );
+        if( ! mIsHeader[row] ) {
+            choose( row );
+            }
+        // clicking a section label does nothing, list stays open
         }
     else {
-        // header again, or click outside
+        // box again, or click outside
         close();
         }
     }
@@ -255,13 +359,17 @@ void DropDownSet::specialKeyDown( int inKeyCode ) {
         }
 
     if( inKeyCode == MG_KEY_DOWN ) {
-        if( mHighlightRow < mNumItems - 1 ) {
-            mHighlightRow++;
+        int next = findSelectable( mHighlightRow + 1, 1 );
+        if( next != -1 ) {
+            mHighlightRow = next;
             }
         }
     else if( inKeyCode == MG_KEY_UP ) {
         if( mHighlightRow > 0 ) {
-            mHighlightRow--;
+            int next = findSelectable( mHighlightRow - 1, -1 );
+            if( next != -1 ) {
+                mHighlightRow = next;
+                }
             }
         }
     }
@@ -299,7 +407,10 @@ void DropDownSet::draw() {
 
     doublePair textPos = { - mWide / 2 + textPadding, -2 };
 
-    mDisplayFont->drawString( getSelectedItemName(), textPos, alignLeft );
+    const char *boxText =
+        ( mClosedLabel != NULL ) ? mClosedLabel : getSelectedItemName();
+
+    mDisplayFont->drawString( boxText, textPos, alignLeft );
 
 
     // down arrow (up arrow while open), built from stacked rects
@@ -350,12 +461,30 @@ void DropDownSet::drawOpenList() {
 
 void DropDownSet::drawList() {
     // list panel
-    drawFramedRect( - mWide / 2, getRowCenterY( mNumItems - 1 ) - mRowHigh / 2,
-                    mWide / 2, - mRowHigh / 2,
-                    mPixWidth );
+    if( mOpenUpward ) {
+        drawFramedRect( - mWide / 2, mRowHigh / 2,
+                        mWide / 2, getRowCenterY( 0 ) + mRowHigh / 2,
+                        mPixWidth );
+        }
+    else {
+        drawFramedRect( - mWide / 2,
+                        getRowCenterY( mNumItems - 1 ) - mRowHigh / 2,
+                        mWide / 2, - mRowHigh / 2,
+                        mPixWidth );
+        }
 
     for( int i=0; i<mNumItems; i++ ) {
         double y = getRowCenterY( i );
+
+        doublePair pos = { - mWide / 2 + textPadding, y - 2 };
+
+        if( mIsHeader[i] ) {
+            // dimmed section label
+            setDrawColor( 0.55, 0.55, 0.55, 1 );
+            mDisplayFont->drawString( mItemNames[i], pos, alignLeft );
+
+            continue;
+            }
 
         char highlighted = ( i == mHighlightRow );
 
@@ -368,8 +497,6 @@ void DropDownSet::drawList() {
         else {
             setDrawColor( 1, 1, 1, 1 );
             }
-
-        doublePair pos = { - mWide / 2 + textPadding, y - 2 };
 
         mDisplayFont->drawString( mItemNames[i], pos, alignLeft );
 

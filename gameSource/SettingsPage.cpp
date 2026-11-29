@@ -34,6 +34,10 @@ extern float musicLoudness;
 
 extern int targetFramesPerSecond;
 
+// YummyLife: game mode, decides which servers the drop-down lists
+extern char isAHAP;
+extern char tholCompat;
+
 
 
 SettingsPage::SettingsPage()
@@ -53,7 +57,7 @@ SettingsPage::SettingsPage()
           mMusicLoudnessSlider( mainFont, 0, 40, 4, 200, 30,
                                 0.0, 1.0, 
                                 translate( "musicLoudness" ) ),
-          mSoundEffectsLoudnessSlider( mainFont, 0, -48, 4, 200, 30,
+          mSoundEffectsLoudnessSlider( mainFont, 0, -28, 4, 200, 30,
                                        0.0, 1.0, 
                                        translate( "soundLoudness" ) ),
           mUseCustomServerBox( -168, -148, 4 ),
@@ -155,6 +159,24 @@ SettingsPage::SettingsPage()
         mPasteButton.setVisible( false );
         }
 
+    // YummyLife: server drop-down, directly above the address field and
+    // as wide as it.  Added last so it draws over its neighbors.
+    mServerDropDown = new DropDownSet( mainFont, 306, -101, 0, NULL, 540 );
+    mServerDropDown->setRowHeight( 34 );
+    mServerDropDown->setOpenUpward( true );
+    mServerDropDown->setDeferListDraw( true );
+    mServerDropDown->setClosedLabel( "Select preset" );
+    addComponent( mServerDropDown );
+    mServerDropDown->addActionListener( this );
+
+    // typing a known server by hand selects it in the drop-down
+    mCustomServerAddressField.addActionListener( this );
+    mCustomServerAddressField.setFireOnAnyTextChange( true );
+    mCustomServerPortField.addActionListener( this );
+    mCustomServerPortField.setFireOnAnyTextChange( true );
+
+    mNumServerChoices = 0;
+
     mRestartButton.setVisible( false );
     
     mOldFullscreenSetting = 
@@ -203,6 +225,114 @@ SettingsPage::~SettingsPage() {
     clearSoundUsage( &mTestSound );
 
     delete mCursorModeSet;
+    delete mServerDropDown;
+    }
+
+
+
+// YummyLife: server drop-down
+
+static char equalsIgnoreCase( const char *inA, const char *inB ) {
+    while( *inA != '\0' && *inB != '\0' ) {
+        char a = *inA;
+        char b = *inB;
+        if( a >= 'A' && a <= 'Z' ) {
+            a += 'a' - 'A';
+            }
+        if( b >= 'A' && b <= 'Z' ) {
+            b += 'a' - 'A';
+            }
+        if( a != b ) {
+            return false;
+            }
+        inA++;
+        inB++;
+        }
+    return *inA == *inB;
+    }
+
+
+
+void SettingsPage::addServerHeader( const char *inName ) {
+    if( mNumServerChoices >= kMaxServerChoices ) {
+        return;
+        }
+    mServerChoiceName[ mNumServerChoices ] = inName;
+    mServerChoiceIsHeader[ mNumServerChoices ] = true;
+    mServerChoiceAddress[ mNumServerChoices ] = NULL;
+    mServerChoicePort[ mNumServerChoices ] = 0;
+    mNumServerChoices++;
+    }
+
+
+
+void SettingsPage::addServerChoice( const char *inAddress, int inPort ) {
+    if( mNumServerChoices >= kMaxServerChoices ) {
+        return;
+        }
+    // listed by its address
+    mServerChoiceName[ mNumServerChoices ] = inAddress;
+    mServerChoiceIsHeader[ mNumServerChoices ] = false;
+    mServerChoiceAddress[ mNumServerChoices ] = inAddress;
+    mServerChoicePort[ mNumServerChoices ] = inPort;
+    mNumServerChoices++;
+    }
+
+
+
+void SettingsPage::buildServerDropDown() {
+    mNumServerChoices = 0;
+
+    const int port = 8005;
+
+    addServerChoice( "localhost", port );
+
+    if( tholCompat ) {
+        // 2HOL: no public servers listed, just localhost
+        }
+    else if( isAHAP ) {
+        addServerHeader( "Official AHAP" );
+        addServerChoice( "ahap1.onehouronelife.com", port );
+        addServerChoice( "ahap2.onehouronelife.com", port );
+        }
+    else {
+        addServerHeader( "Official OHOL" );
+        addServerChoice( "bigserver2.onehouronelife.com", port );
+        addServerChoice( "friends.onehouronelife.com", port );
+        addServerChoice( "oneday.onehouronelife.com", port );
+        addServerChoice( "server1.onehouronelife.com", port );
+        addServerChoice( "server2.onehouronelife.com", port );
+        addServerChoice( "server7.onehouronelife.com", port );
+        addServerChoice( "server12.onehouronelife.com", port );
+
+        addServerHeader( "Non official OHOL" );
+        addServerChoice( "vog.antinoid.com", port );
+        addServerChoice( "openlifereborn.com", port );
+        }
+
+    mServerDropDown->setItems( mNumServerChoices, mServerChoiceName,
+                               mServerChoiceIsHeader );
+    }
+
+
+
+void SettingsPage::syncServerDropDown() {
+    char *address = mCustomServerAddressField.getText();
+    int port = mCustomServerPortField.getInt();
+
+    int match = -1;
+
+    for( int i=0; i<mNumServerChoices; i++ ) {
+        if( mServerChoiceAddress[i] != NULL &&
+            mServerChoicePort[i] == port &&
+            equalsIgnoreCase( mServerChoiceAddress[i], address ) ) {
+            match = i;
+            break;
+            }
+        }
+    delete [] address;
+
+    mServerDropDown->setSelectedItem( match );
     }
 
 
@@ -493,6 +623,24 @@ void SettingsPage::actionPerformed( GUIComponent *inTarget ) {
             setMusicLoudness( mMusicLoudnessSlider.getValue(), true );
             }
         }
+    else if( inTarget == mServerDropDown ) {
+        int choice = mServerDropDown->getSelectedItem();
+
+        if( choice >= 0 && choice < mNumServerChoices &&
+            mServerChoiceAddress[ choice ] != NULL ) {
+
+            mCustomServerAddressField.setText(
+                mServerChoiceAddress[ choice ] );
+            mCustomServerPortField.setInt( mServerChoicePort[ choice ] );
+
+            // picking a server means we want to use it
+            mUseCustomServerBox.setToggled( true );
+            }
+        }
+    else if( inTarget == &mCustomServerAddressField ||
+             inTarget == &mCustomServerPortField ) {
+        syncServerDropDown();
+        }
     else if( inTarget == &mCopyButton ) {
         char *address = mCustomServerAddressField.getText();
         
@@ -551,6 +699,8 @@ void SettingsPage::actionPerformed( GUIComponent *inTarget ) {
             mCustomServerAddressField.setText( trimmed );
             }
         delete [] trimmed;
+
+        syncServerDropDown();
         }
     else if( inTarget == mCursorModeSet ) {
         setCursorMode( mCursorModeSet->getSelectedItem() );
@@ -672,6 +822,8 @@ void SettingsPage::draw( doublePair inViewCenter,
         mainFont->drawString( translate( "scale"), pos, alignRight );
         }
     
+    // YummyLife: last, so the open server list is on top of our labels
+    mServerDropDown->drawOpenList();
     }
 
 
@@ -720,6 +872,10 @@ void SettingsPage::makeActive( char inFresh ) {
         mCustomServerPortField.setInt( port );
         
         delete [] address;
+
+        // game mode may have changed what servers we list
+        buildServerDropDown();
+        syncServerDropDown();
         
 
 

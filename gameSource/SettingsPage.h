@@ -3,6 +3,7 @@
 #include "TextButton.h"
 #include "CheckboxButton.h"
 #include "RadioButtonSet.h"
+#include "DropDownSet.h"
 #include "ValueSlider.h"
 #include "SoundUsage.h"
 
@@ -76,6 +77,29 @@ class SettingsPage : public GamePage, public ActionListener {
 
         //YummyLife
         CheckboxButton mFilterSpritesBox;
+
+
+        // YummyLife: drop-down of common servers, sits above the custom
+        // server address field.  Picking one fills in the address and port.
+        // Which servers are listed depends on the game mode.
+        DropDownSet *mServerDropDown;
+
+        // parallel to the drop-down's items.  Section headers have a
+        // NULL address.  Addresses are string literals, not owned.
+        static const int kMaxServerChoices = 32;
+        const char *mServerChoiceName[ kMaxServerChoices ];
+        char mServerChoiceIsHeader[ kMaxServerChoices ];
+        const char *mServerChoiceAddress[ kMaxServerChoices ];
+        int mServerChoicePort[ kMaxServerChoices ];
+        int mNumServerChoices;
+
+        void addServerHeader( const char *inName );
+        void addServerChoice( const char *inAddress, int inPort );
+        void buildServerDropDown();
+
+        // selects the drop-down item matching the address and port
+        // fields, or nothing if none match
+        void syncServerDropDown();
         
 
         void checkRestartButtonVisibility();
