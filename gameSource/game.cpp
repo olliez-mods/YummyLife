@@ -214,6 +214,7 @@ int loadingPhase = 0;
 
 int loadingStepBatchSize = 1;
 double loadingPhaseStartTime;
+static double loadingTotalStartTime = 0;
 
 int numLoadingSteps = 20;
 
@@ -580,9 +581,11 @@ void freeDrawString() {
 static void startSpriteLoading() {
     
     char rebuilding;
-    
+
+    loadingTotalStartTime = loadingPhaseStartTime = Time::getCurrentTime();
+
     // game needs to compute hashes for mod loading
-    int numSprites = 
+    int numSprites =
         initSpriteBankStart( &rebuilding, true );
                         
     if( rebuilding ) {
@@ -1853,7 +1856,10 @@ void drawFrame( char inUpdate ) {
                     
                     if( progress == 1.0 ) {
                         initSpriteBankFinish();
-                        
+                        printf( "Finished loading sprite bank in %f sec\n",
+                                Time::getCurrentTime() -
+                                loadingPhaseStartTime );
+
                         loadingPhaseStartTime = Time::getCurrentTime();
       
                         char rebuilding;
@@ -1893,7 +1899,10 @@ void drawFrame( char inUpdate ) {
                     
                     if( progress == 1.0 ) {
                         initSoundBankFinish();
-                        
+                        printf( "Finished loading sound bank in %f sec\n",
+                                Time::getCurrentTime() -
+                                loadingPhaseStartTime );
+
                         loadingPhaseStartTime = Time::getCurrentTime();
                         
                         char rebuilding;
@@ -2161,7 +2170,10 @@ void drawFrame( char inUpdate ) {
                 default:
                     // NOW game engine can start measuring frame rate
                     loadingComplete();
-                    
+                    printf( "Finished all loading in %f sec\n",
+                            Time::getCurrentTime() -
+                            loadingTotalStartTime );
+
 
                     initEmotion();
                     initPhotos();
