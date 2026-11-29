@@ -25460,6 +25460,10 @@ void LivingLifePage::checkForPointerHit( PointerHitRecord *inRecord,
 
 
 void LivingLifePage::pointerMove( float inX, float inY ) {
+    if( ! mBanksReady ) {
+        return;
+        }
+
     lastMouseX = inX;
     lastMouseY = inY;
 	HetuwMod::onMouseEvent(inX, inY);
@@ -25900,6 +25904,10 @@ char LivingLifePage::hetuwMinitechLookupClick( float inX, float inY ) {
 
 
 void LivingLifePage::pointerDown( float inX, float inY ) {
+    if( ! mBanksReady ) {
+        return;
+        }
+
     
     if( hetuwMinitechLookupClick( inX, inY ) ) return;
 	
@@ -27593,6 +27601,10 @@ void LivingLifePage::pointerDown( float inX, float inY ) {
 
 
 void LivingLifePage::pointerDrag( float inX, float inY ) {
+    if( ! mBanksReady ) {
+        return;
+        }
+
     lastMouseX = inX;
     lastMouseY = inY;
 	HetuwMod::onMouseEvent(inX, inY);
@@ -27605,6 +27617,10 @@ void LivingLifePage::pointerDrag( float inX, float inY ) {
 
 
 void LivingLifePage::pointerUp( float inX, float inY ) {
+    if( ! mBanksReady ) {
+        return;
+        }
+
     if( isLastMouseButtonMiddle() && ! mForceGroundClick && ! isAutoClick &&
         minitech::minitechEnabled ) return;
         
@@ -27822,6 +27838,10 @@ static char commandTyped( char *inTyped, const char *inCommandTransKey,
 
 
 void LivingLifePage::keyDown( unsigned char inASCII ) {
+    if( ! mBanksReady ) {
+        return;
+        }
+
     
     registerTriggerKeyCommand( inASCII, this );
 
@@ -28673,6 +28693,10 @@ void LivingLifePage::keyDown( unsigned char inASCII ) {
 
 
 void LivingLifePage::specialKeyDown( int inKeyCode ) {
+    if( ! mBanksReady ) {
+        return;
+        }
+
     if( showBugMessage ) {
         return;
         }
@@ -28840,6 +28864,10 @@ void LivingLifePage::specialKeyDown( int inKeyCode ) {
 
         
 void LivingLifePage::keyUp( unsigned char inASCII ) {
+    if( ! mBanksReady ) {
+        return;
+        }
+
 
 	if (HetuwMod::livingLifeKeyUp(inASCII))
 		return;

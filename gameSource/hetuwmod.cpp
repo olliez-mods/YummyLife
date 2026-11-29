@@ -1628,6 +1628,7 @@ void HetuwMod::hSetDrawColor(float rgba[]) {
 }
 
 void HetuwMod::drawWaitingText(doublePair pos) {
+	if (livingLifePage == NULL) return;
 	pos.y -= 60;
 	char hStr[256];
 	snprintf( hStr, sizeof(hStr), hetuwWaitingText, toupper(HetuwMod::charKey_ShowHelp) );
