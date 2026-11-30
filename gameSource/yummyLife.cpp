@@ -478,7 +478,7 @@ static void rebuildCommandHints(const std::string& typed) {
 // Syncs hint state with the say field, returns true if a hint list is showing
 static bool refreshCommandHints() {
     LivingLifePage* page = HetuwMod::livingLifePage;
-    if(page == NULL || !page->hetuwSayFieldIsFocused()) {
+    if(page == NULL || !HetuwMod::bChatCommandHints || !page->hetuwSayFieldIsFocused()) {
         hintLastText.clear();
         hintLines.clear();
         hintRecalledText.clear();

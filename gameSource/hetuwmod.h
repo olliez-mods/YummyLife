@@ -332,6 +332,7 @@ public:
 	static int iDrawPhexNames;
 	static bool bDrawLeaderboardNames;
 	static bool bStoreEatenYums;
+	static bool bChatCommandHints;
 	static bool bGalleryEnabled;
 	static int iDeathScreenOpacity;
 	static bool bCheckGitHubForUpdates;

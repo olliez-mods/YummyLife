@@ -338,6 +338,7 @@ bool HetuwMod::bDrawBabyFeedTimers = true;
 // per-baby: time of last known feeding (nursed while held, ate, or born)
 static std::map<int,double> babyLastFedTime;
 bool HetuwMod::bDrawTempReadout = true;
+bool HetuwMod::bChatCommandHints = true;
 int HetuwMod::iContainerPeekMode = 1; // 0=never, 1=modifier, 2=hover
 bool HetuwMod::bDrawUsesRemaining = true;
 int HetuwMod::iStatueSpeechMode = 0; // 0=off, 1=hover, 2=click
@@ -1070,6 +1071,7 @@ void HetuwMod::initSettings() {
 	yumConfig::registerSetting("craving_auto_search", bCravingAutoSearch, {postComment: " // automatically highlight your craved food using the object search"});
 	yumConfig::registerSetting("show_baby_feed_timers", bDrawBabyFeedTimers, {postComment: " // show seconds-since-last-fed over babies so you can time pickups"});
 	yumConfig::registerSetting("show_temperature_readout", bDrawTempReadout, {postComment: " // numeric temperature + COLD/PERFECT/HOT label above the temp meter"});
+	yumConfig::registerSetting("show_chat_command_hints", bChatCommandHints, {postComment: " // popup above the chat box that suggests commands and items while typing a '/' (Tab completes, Up/Down selects)"});
 	static std::map<std::string, int> containerPeekModeMap = {
 		{"never", 0},
 		{"modifier", 1},
