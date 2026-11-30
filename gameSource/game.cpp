@@ -283,6 +283,7 @@ int webRetrySeconds;
 
 
 double frameRateFactor = 1;
+unsigned long yumLogicStepCount = 0;
 int baseFramesPerSecond = 60;
 int targetFramesPerSecond = baseFramesPerSecond;
 
@@ -2132,6 +2133,38 @@ void drawFrame( char inUpdate ) {
     stepMusicPlayer();
     
     stepPhotos();
+
+    if( currentGamePage == livingLifePage ) {
+        yumLogicStepCount++;
+        }
+
+    // a slow frame (e.g. zoomed out) owes extra logic steps, so animations
+    // and walking keep up with real time instead of slowing down
+    if( HetuwMod::bFrameCatchUp && currentGamePage == livingLifePage ) {
+        static double lastStepTime = 0;
+        static double owedTime = 0;
+        double now = game_getCurrentTime();
+        double frameTime = 1.0 / targetFramesPerSecond;
+        double dt = frameTime;
+        if( lastStepTime > 0 && now - lastStepTime < 0.25 ) {
+            dt = now - lastStepTime;
+            }
+        lastStepTime = now;
+        owedTime += dt - frameTime;
+        if( owedTime < -frameTime ) {
+            owedTime = -frameTime;
+            }
+        int extraSteps = 0;
+        while( owedTime >= frameTime && extraSteps < 4 ) {
+            currentGamePage->base_step();
+            yumLogicStepCount++;
+            owedTime -= frameTime;
+            extraSteps++;
+            }
+        if( owedTime >= frameTime ) {
+            owedTime = 0;
+            }
+        }
     
 
     if( currentGamePage != NULL ) {

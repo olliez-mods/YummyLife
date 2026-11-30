@@ -339,6 +339,7 @@ bool HetuwMod::bDrawBabyFeedTimers = true;
 static std::map<int,double> babyLastFedTime;
 bool HetuwMod::bDrawTempReadout = true;
 bool HetuwMod::bChatCommandHints = true;
+bool HetuwMod::bFrameCatchUp = true;
 int HetuwMod::iContainerPeekMode = 1; // 0=never, 1=modifier, 2=hover
 bool HetuwMod::bDrawUsesRemaining = true;
 int HetuwMod::iStatueSpeechMode = 0; // 0=off, 1=hover, 2=click
@@ -1072,6 +1073,7 @@ void HetuwMod::initSettings() {
 	yumConfig::registerSetting("show_baby_feed_timers", bDrawBabyFeedTimers, {postComment: " // show seconds-since-last-fed over babies so you can time pickups"});
 	yumConfig::registerSetting("show_temperature_readout", bDrawTempReadout, {postComment: " // numeric temperature + COLD/PERFECT/HOT label above the temp meter"});
 	yumConfig::registerSetting("show_chat_command_hints", bChatCommandHints, {postComment: " // popup above the chat box that suggests commands and items while typing a '/' (Tab completes, Up/Down selects)"});
+	yumConfig::registerSetting("frame_catch_up", bFrameCatchUp, {postComment: " // when the framerate drops below the target (e.g. zoomed out), run extra game steps so walking and animations keep real-time speed"});
 	static std::map<std::string, int> containerPeekModeMap = {
 		{"never", 0},
 		{"modifier", 1},

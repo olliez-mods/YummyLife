@@ -285,6 +285,10 @@ static char showFPS = false;
 static double frameBatchMeasureStartTime = -1;
 static int framesInBatch = 0;
 static double fpsToDraw = -1;
+static double debugPanelScale = 1;
+static double stepsPerSecToDraw = -1;
+static unsigned long lastBatchSteps = 0;
+extern unsigned long yumLogicStepCount;
 
 #define MEASURE_TIME_NUM_CATEGORIES 3
 
@@ -6576,8 +6580,8 @@ static void drawFixedShadowString( const char *inString, doublePair inPos ) {
             
     setDrawColor( faceColor );
     
-    inPos.x += 2;
-    inPos.y -= 2;
+    inPos.x += 2 * debugPanelScale;
+    inPos.y -= 2 * debugPanelScale;
     numbersFontFixed->drawString( inString, inPos, alignLeft );
     }
 
@@ -6630,12 +6634,12 @@ static void drawGraph( SimpleVector<double> *inHistory, doublePair inPos,
 
     setDrawColor( 0, 0, 0, 0.5 );
 
-    double graphHeight = 40;
+    double graphHeight = 40 * debugPanelScale;
 
-    drawRect( inPos.x - 2, 
-              inPos.y - 2,
-              inPos.x + historyGraphLength + 2,
-              inPos.y + graphHeight + 2 );
+    drawRect( inPos.x - 2 * debugPanelScale, 
+              inPos.y - 2 * debugPanelScale,
+              inPos.x + ( historyGraphLength + 2 ) * debugPanelScale,
+              inPos.y + graphHeight + 2 * debugPanelScale );
         
     
 
@@ -6645,9 +6649,9 @@ static void drawGraph( SimpleVector<double> *inHistory, doublePair inPos,
 
         double scaledVal = val / max;
         
-        drawRect( inPos.x + i, 
+        drawRect( inPos.x + i * debugPanelScale, 
                   inPos.y,
-                  inPos.x + i + 1,
+                  inPos.x + ( i + 1 ) * debugPanelScale,
                   inPos.y + scaledVal * graphHeight );
         }
     }
@@ -6668,12 +6672,12 @@ static void drawGraph( SimpleVector<TimeMeasureRecord> *inHistory,
 
     setDrawColor( 0, 0, 0, 0.5 );
 
-    double graphHeight = 40;
+    double graphHeight = 40 * debugPanelScale;
 
-    drawRect( inPos.x - 2, 
-              inPos.y - 2,
-              inPos.x + historyGraphLength + 2,
-              inPos.y + graphHeight + 2 );
+    drawRect( inPos.x - 2 * debugPanelScale, 
+              inPos.y - 2 * debugPanelScale,
+              inPos.x + ( historyGraphLength + 2 ) * debugPanelScale,
+              inPos.y + graphHeight + 2 * debugPanelScale );
         
     
 
@@ -6694,9 +6698,9 @@ static void drawGraph( SimpleVector<TimeMeasureRecord> *inHistory,
             
             double scaledVal = sum / max;
             
-            drawRect( inPos.x + i, 
+            drawRect( inPos.x + i * debugPanelScale, 
                       inPos.y,
-                      inPos.x + i + 1,
+                      inPos.x + ( i + 1 ) * debugPanelScale,
                       inPos.y + scaledVal * graphHeight );
             }
         }
@@ -10406,14 +10410,19 @@ void LivingLifePage::draw( doublePair inViewCenter,
 
 
         
+    double dbgS = HetuwMod::zoomScale;
+    double dbgFontScale = numbersFontFixed->hetuwGetScaleFactor();
+    numbersFontFixed->hetuwSetScaleFactor( dbgFontScale * dbgS );
+    debugPanelScale = dbgS;
+
     if( showFPS ) {
             
         doublePair pos = lastScreenViewCenter;
-        pos.x -= 600;
-        pos.y += 300;
+        pos.x += -( 640 + HetuwMod::panelOffsetX ) + 40 * dbgS;
+        pos.y += 360 + HetuwMod::panelOffsetY - 60 * dbgS;
         
         if( mTutorialNumber > 0 || mGlobalMessageShowing ) {
-            pos.y -= 50;
+            pos.y -= 50 * dbgS;
             }
 
         if( frameBatchMeasureStartTime == -1 ) {
@@ -10458,6 +10467,8 @@ void LivingLifePage::draw( doublePair inViewCenter,
                 uniqueSpriteCountToDraw = uniqueDrawn;
                 
                 pixelCountToDraw = runningPixelCount / 30;
+                stepsPerSecToDraw = ( yumLogicStepCount - lastBatchSteps ) / delta;
+                lastBatchSteps = yumLogicStepCount;
 
                 addToGraph( &spriteCountHistoryGraph, spriteCountToDraw );
                 addToGraph( &uniqueSpriteHistoryGraph, 
@@ -10477,16 +10488,16 @@ void LivingLifePage::draw( doublePair inViewCenter,
             
             drawFixedShadowStringWhite( fpsString, pos );
             
-            pos.x += 20 + numbersFontFixed->measureString( fpsString );
-            pos.y -= 20;
+            pos.x += 20 * dbgS + numbersFontFixed->measureString( fpsString );
+            pos.y -= 20 * dbgS;
             
             FloatColor yellow = { 1, 1, 0, 1 };
             drawGraph( &fpsHistoryGraph, pos, yellow );
 
             delete [] fpsString;
 
-            pos.x += 120;
-            pos.y += 60;
+            pos.x += 120 * dbgS;
+            pos.y += 60 * dbgS;
             
             double maxStringW = 0;
 
@@ -10498,7 +10509,7 @@ void LivingLifePage::draw( doublePair inViewCenter,
                                  timeMeasureToDraw[i] * 1000,
                                  timeMeasureNames[i],
                                  translate( "ms/f" ) );
-                pos.y -= 20;
+                pos.y -= 20 * dbgS;
                 
                 setDrawColor( timeMeasureGraphColors[i] );
                 drawFixedShadowString( timeString, pos );
@@ -10511,20 +10522,20 @@ void LivingLifePage::draw( doublePair inViewCenter,
                 delete [] timeString;
                 }
 
-            pos.y += 0;
+            pos.y += 0 * dbgS;
             
-            pos.x += 20 + maxStringW;
+            pos.x += 20 * dbgS + maxStringW;
 
             drawGraph( &timeMeasureHistoryGraph, pos, timeMeasureGraphColors );
 
             
-            pos.x += 120;
+            pos.x += 120 * dbgS;
 
             drawGraph( &spriteCountHistoryGraph, pos, yellow );
 
 
-            pos.x -= 60;
-            pos.y += 60;
+            pos.x -= 60 * dbgS;
+            pos.y += 60 * dbgS;
             char *spriteString = 
                 autoSprintf( "%6.0f %s", spriteCountToDraw, 
                              translate( "spritesDrawn" ) );
@@ -10533,15 +10544,15 @@ void LivingLifePage::draw( doublePair inViewCenter,
 
             delete [] spriteString;
 
-            pos.x += 60;
-            pos.y -= 60;
+            pos.x += 60 * dbgS;
+            pos.y -= 60 * dbgS;
 
 
-            pos.x += 120;
+            pos.x += 120 * dbgS;
             drawGraph( &uniqueSpriteHistoryGraph, pos, yellow );
 
-            pos.x -= 60;
-            pos.y -= 20;
+            pos.x -= 60 * dbgS;
+            pos.y -= 20 * dbgS;
 
             char *unqString = 
                 autoSprintf( "%6.0f %s", uniqueSpriteCountToDraw, 
@@ -10552,11 +10563,11 @@ void LivingLifePage::draw( doublePair inViewCenter,
             delete [] unqString;
 
 
-            pos.y -= 80;
+            pos.y -= 80 * dbgS;
             drawGraph( &pixelCountHistoryGraph, pos, yellow );
 
-            pos.x -= 60;
-            pos.y -= 20;
+            pos.x -= 60 * dbgS;
+            pos.y -= 20 * dbgS;
 
             char pixBuffer[16];
             
@@ -10570,6 +10581,11 @@ void LivingLifePage::draw( doublePair inViewCenter,
             drawFixedShadowStringWhite( pixString, pos );
 
             delete [] pixString;
+
+            pos.y -= 20 * dbgS;
+            char *stepString = autoSprintf( "%6.1f logic steps/s", stepsPerSecToDraw );
+            drawFixedShadowStringWhite( stepString, pos );
+            delete [] stepString;
             }
         else {
             drawFixedShadowStringWhite( translate( "fpsPending" ), pos );
@@ -10578,15 +10594,15 @@ void LivingLifePage::draw( doublePair inViewCenter,
     
     if( showNet ) {
         doublePair pos = lastScreenViewCenter;
-        pos.x -= 600;
-        pos.y += 300;
+        pos.x += -( 640 + HetuwMod::panelOffsetX ) + 40 * dbgS;
+        pos.y += 360 + HetuwMod::panelOffsetY - 60 * dbgS;
         
         if( showFPS ) {
-            pos.y -= 50;
+            pos.y -= 50 * dbgS;
             }
         // covered by tutorial sheets
         if( mTutorialNumber > 0 || mGlobalMessageShowing ) {
-            pos.y -= 50;
+            pos.y -= 50 * dbgS;
             }
 
         double curTime = game_getCurrentTime();
@@ -10636,27 +10652,27 @@ void LivingLifePage::draw( doublePair inViewCenter,
             
             doublePair graphPos = pos;
             
-            graphPos.x += 20 + numbersFontFixed->measureString( netStringA );
-            graphPos.y -= 20;
+            graphPos.x += 20 * dbgS + numbersFontFixed->measureString( netStringA );
+            graphPos.y -= 20 * dbgS;
 
             FloatColor yellow = { 1, 1, 0, 1 };
             drawGraph( &messagesOutHistoryGraph, graphPos, yellow );
 
-            graphPos.x += historyGraphLength + 10;
+            graphPos.x += ( historyGraphLength + 10 ) * dbgS;
             drawGraph( &messagesInHistoryGraph, graphPos, yellow );
 
-            pos.y -= 50;
+            pos.y -= 50 * dbgS;
             
             drawFixedShadowStringWhite( netStringB, pos );
             
             graphPos = pos;
             
-            graphPos.x += 20 + numbersFontFixed->measureString( netStringB );
-            graphPos.y -= 20;
+            graphPos.x += 20 * dbgS + numbersFontFixed->measureString( netStringB );
+            graphPos.y -= 20 * dbgS;
 
             drawGraph( &bytesOutHistoryGraph, graphPos, yellow );
 
-            graphPos.x += historyGraphLength + 10;
+            graphPos.x += ( historyGraphLength + 10 ) * dbgS;
             drawGraph( &bytesInHistoryGraph, graphPos, yellow );
 
 
@@ -10676,11 +10692,11 @@ void LivingLifePage::draw( doublePair inViewCenter,
             }
         
         doublePair pos = lastScreenViewCenter;
-        pos.x += 300;
-        pos.y += 300;
+        pos.x += 640 + HetuwMod::panelOffsetX - 340 * dbgS;
+        pos.y += 360 + HetuwMod::panelOffsetY - 60 * dbgS;
         
         if( mTutorialNumber > 0 || mGlobalMessageShowing ) {
-            pos.y -= 50;
+            pos.y -= 50 * dbgS;
             }
 
         char *pingString;
@@ -10707,6 +10723,10 @@ void LivingLifePage::draw( doublePair inViewCenter,
         }
     
     
+
+
+    numbersFontFixed->hetuwSetScaleFactor( dbgFontScale );
+    debugPanelScale = 1;
 
 
     for( int j=0; j<1; j++ ) { // hetuw mod - only draw first home - vanilla: j<2 

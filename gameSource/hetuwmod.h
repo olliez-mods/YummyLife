@@ -333,6 +333,7 @@ public:
 	static bool bDrawLeaderboardNames;
 	static bool bStoreEatenYums;
 	static bool bChatCommandHints;
+	static bool bFrameCatchUp;
 	static bool bGalleryEnabled;
 	static int iDeathScreenOpacity;
 	static bool bCheckGitHubForUpdates;
