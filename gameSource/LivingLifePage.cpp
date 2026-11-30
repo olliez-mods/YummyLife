@@ -28693,6 +28693,10 @@ void LivingLifePage::keyDown( unsigned char inASCII ) {
 
 
 
+// YummyLife: text being typed when the user starts stepping through chat
+// history, restored when they step back down past the newest entry
+static std::string chatHistoryDraft;
+
 void LivingLifePage::specialKeyDown( int inKeyCode ) {
     if( ! mBanksReady ) {
         return;
@@ -28755,6 +28759,7 @@ void LivingLifePage::specialKeyDown( int inKeyCode ) {
     else if( inKeyCode == MG_KEY_UP ||
         inKeyCode == MG_KEY_DOWN ) {
         if( ! mSayField.isFocused() && inKeyCode == MG_KEY_UP ) {
+            chatHistoryDraft = "";
             if( mSentChatPhrases.size() > 0 ) {
                 mSayField.setText( 
                     mSentChatPhrases.getElementDirect( 
@@ -28781,6 +28786,10 @@ void LivingLifePage::specialKeyDown( int inKeyCode ) {
                         break;
                         }
                     }
+                }
+            if( curBufferIndex == -1 ) {
+                // not currently showing a history entry: keep as draft
+                chatHistoryDraft = curText;
                 }
             delete [] curText;
             
@@ -28853,7 +28862,7 @@ void LivingLifePage::specialKeyDown( int inKeyCode ) {
                     }
                 
                 if( newIndex >= mSentChatPhrases.size() ) {
-                    mSayField.setText( "" );
+                    mSayField.setText( chatHistoryDraft.c_str() );
                     }
                 else {
                     mSayField.setText( 
