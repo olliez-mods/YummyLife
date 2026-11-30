@@ -419,6 +419,10 @@ static std::vector<HintLine> hintLines;
 static int hintTop = 0; // first visible row of the scrolling window
 static bool hintShowsItems = false;
 static int hintSel = 0;
+// Text that arrived via Up/Down chat history (not typed) gets no popup until edited
+static std::string hintRecalledText;
+static bool hintArrowPending = false;
+static std::string hintTextBeforeArrow;
 static bool hintPicked = false; // user moved the selection with Up/Down
 
 static void rebuildCommandHints(const std::string& typed) {
@@ -477,13 +481,21 @@ static bool refreshCommandHints() {
     if(page == NULL || !page->hetuwSayFieldIsFocused()) {
         hintLastText.clear();
         hintLines.clear();
+        hintRecalledText.clear();
         return false;
     }
 
     char* raw = page->yummySayFieldText();
     std::string typed = raw;
     delete [] raw;
-    if(typed.empty() || typed[0] != '/') {
+
+    if(hintArrowPending) {
+        hintArrowPending = false;
+        if(typed != hintTextBeforeArrow) hintRecalledText = typed;
+    }
+    if(typed.empty()) hintRecalledText.clear();
+
+    if(typed.empty() || typed[0] != '/' || typed == hintRecalledText) {
         hintLastText.clear();
         hintLines.clear();
         return false;
@@ -508,12 +520,36 @@ bool YummyLife::chatHintKeyDown(unsigned char inASCII) {
 }
 
 // Up/Down moves the hint selection. Returns true if the key was used.
+// Up on the first hint, or Down when there's nothing to move to, is left
+// alone so the normal chat history navigation still works.
+static bool moveHintSelection(int inKeyCode);
+
 bool YummyLife::chatHintSpecialKeyDown(int inKeyCode) {
     if(inKeyCode != MG_KEY_UP && inKeyCode != MG_KEY_DOWN) return false;
+    if(moveHintSelection(inKeyCode)) return true;
+
+    // the game will now step through chat history, remember what was there
+    LivingLifePage* page = HetuwMod::livingLifePage;
+    hintTextBeforeArrow.clear();
+    if(page != NULL && page->hetuwSayFieldIsFocused()) {
+        char* raw = page->yummySayFieldText();
+        hintTextBeforeArrow = raw;
+        delete [] raw;
+    }
+    hintArrowPending = true;
+    return false;
+}
+
+static bool moveHintSelection(int inKeyCode) {
     if(!refreshCommandHints()) return false;
     int n = (int)hintLines.size();
-    hintSel += (inKeyCode == MG_KEY_DOWN) ? 1 : -1;
-    hintSel = (hintSel + n) % n;
+    if(inKeyCode == MG_KEY_UP) {
+        if(hintSel <= 0) return false;
+        hintSel--;
+    } else {
+        if(n <= 1) return false;
+        if(hintSel < n - 1) hintSel++;
+    }
     hintPicked = true;
     if(hintSel < hintTop) hintTop = hintSel;
     if(hintSel >= hintTop + HINT_MAX_LINES) hintTop = hintSel - HINT_MAX_LINES + 1;
