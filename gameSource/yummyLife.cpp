@@ -413,24 +413,79 @@ static const int HINT_MAX_LINES = 7;
 struct HintLine {
     std::string label;
     std::string completion;
+    std::string extended; // what a second Tab turns the completion into
 };
 static std::string hintLastText;
 static std::vector<HintLine> hintLines;
 static int hintTop = 0; // first visible row of the scrolling window
-static bool hintShowsItems = false;
+static std::string hintHeader; // e.g. "items:", empty for none
 static int hintSel = 0;
 // Text that arrived via Up/Down chat history (not typed) gets no popup until edited
 static std::string hintRecalledText;
 static bool hintArrowPending = false;
 static std::string hintTextBeforeArrow;
 static bool hintPicked = false; // user moved the selection with Up/Down
+static std::string hintTabDone, hintTabExtend; // Tab Tab: first name, then full name
+
+// True if the word being typed at the end of the text starts with '@'
+static bool findAtToken(const std::string& typed, size_t& start) {
+    size_t sp = typed.find_last_of(' ');
+    start = (sp == std::string::npos) ? 0 : sp + 1;
+    return start < typed.size() && typed[start] == '@';
+}
+
+static std::string upperCopy(std::string s) {
+    for(char& c : s) c = (char)toupper((unsigned char)c);
+    return s;
+}
+
+// "@al" lists nearby players whose name has a word starting with "al", closest first
+static void buildPlayerHints(const std::string& typed, size_t atStart) {
+    LiveObject* us = HetuwMod::ourLiveObject;
+    if(us == NULL || HetuwMod::gameObjects == NULL) return;
+    std::string query = upperCopy(typed.substr(atStart + 1));
+    std::string before = typed.substr(0, atStart);
+
+    struct Cand { std::string name; double dist; bool fam; };
+    std::vector<Cand> cands;
+    for(int i = 0; i < HetuwMod::gameObjects->size(); i++) {
+        LiveObject* o = HetuwMod::gameObjects->getElement(i);
+        if(o == NULL || o == us || o->name == NULL || o->name[0] == '\0') continue;
+        std::string name = upperCopy(o->name);
+        bool match = query.empty();
+        for(size_t w = 0; !match && w < name.size(); w++) {
+            if((w == 0 || name[w - 1] == ' ') && name.compare(w, query.size(), query) == 0) match = true;
+        }
+        if(!match) continue;
+        bool remote = o->outOfRange;
+        if(remote && o->lineageEveID != us->lineageEveID) continue;
+        cands.push_back({ name, hypot((double)(o->xd - us->xd), (double)(o->yd - us->yd)), remote });
+    }
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
+        if(a.fam != b.fam) return !a.fam;
+        if(a.fam) return a.name < b.name;
+        return a.dist < b.dist;
+    });
+
+    hintHeader = "players:";
+    for(const Cand& c : cands) {
+        std::string first = c.name.substr(0, c.name.find(' '));
+        hintLines.push_back({ c.name + (c.fam ? std::string(" (FAM)") : " (" + std::to_string((int)(c.dist + 0.5)) + ")"), before + first, before + c.name });
+    }
+}
 
 static void rebuildCommandHints(const std::string& typed) {
     hintLines.clear();
     hintTop = 0;
-    hintShowsItems = false;
+    hintHeader.clear();
     hintSel = 0;
     hintPicked = false;
+
+    size_t atStart;
+    if(findAtToken(typed, atStart)) {
+        buildPlayerHints(typed, atStart);
+        return;
+    }
 
     std::vector<std::string> cmds;
     static const char* transKeys[] = {
@@ -468,7 +523,7 @@ static void rebuildCommandHints(const std::string& typed) {
     search = search.substr(b, e - b + 1);
 
     std::vector<ObjectRecord*> found = minitech::searchHintObjects(search);
-    hintShowsItems = true;
+    hintHeader = "items:";
     for(ObjectRecord* o : found) {
         std::string name = HetuwMod::livingLifePage->minitechGetDisplayObjectDescription(o->id);
         hintLines.push_back({ name, "/" + name });
@@ -495,7 +550,9 @@ static bool refreshCommandHints() {
     }
     if(typed.empty()) hintRecalledText.clear();
 
-    if(typed.empty() || typed[0] != '/' || typed == hintRecalledText) {
+    size_t atStart;
+    bool hasAt = !typed.empty() && findAtToken(typed, atStart);
+    if(typed.empty() || (typed[0] != '/' && !hasAt) || typed == hintRecalledText) {
         hintLastText.clear();
         hintLines.clear();
         return false;
@@ -512,10 +569,28 @@ static bool refreshCommandHints() {
 // picked replaces the chat text with it, then falls through so it's submitted.
 bool YummyLife::chatHintKeyDown(unsigned char inASCII) {
     if(inASCII != 9 && inASCII != 13) return false;
+    LivingLifePage* page = HetuwMod::livingLifePage;
+    if(inASCII == 9 && !hintTabExtend.empty() && page != NULL && HetuwMod::bChatCommandHints && page->hetuwSayFieldIsFocused()) {
+        char* raw = page->yummySayFieldText();
+        bool again = hintTabDone == raw;
+        delete [] raw;
+        std::string full = hintTabExtend;
+        hintTabDone.clear();
+        hintTabExtend.clear();
+        if(again) {
+            page->yummySetSayFieldText(full.c_str());
+            return true;
+        }
+    }
     if(inASCII == 13 && !hintPicked) return false;
     if(!refreshCommandHints()) return false;
     if(hintSel >= (int)hintLines.size()) hintSel = 0;
-    HetuwMod::livingLifePage->yummySetSayFieldText(hintLines[hintSel].completion.c_str());
+    const HintLine& l = hintLines[hintSel];
+    page->yummySetSayFieldText(l.completion.c_str());
+    if(inASCII == 9 && !l.extended.empty() && l.extended != l.completion) {
+        hintTabDone = l.completion;
+        hintTabExtend = l.extended;
+    }
     return inASCII == 9;
 }
 
@@ -561,7 +636,7 @@ static void drawCommandHints() {
     LivingLifePage* page = HetuwMod::livingLifePage;
 
     std::vector<std::string> lines;
-    if(hintShowsItems) lines.push_back("items:");
+    if(!hintHeader.empty()) lines.push_back(hintHeader);
     int total = (int)hintLines.size();
     int end = std::min(total, hintTop + HINT_MAX_LINES);
     if(hintTop > 0) lines.push_back(std::to_string(hintTop) + " above");

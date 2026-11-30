@@ -3319,7 +3319,7 @@ LivingLifePage::LivingLifePage()
           mChalkBlotSprite( loadWhiteSprite( "chalkBlot.tga" ) ),
           mPathMarkSprite( loadWhiteSprite( "pathMark.tga" ) ),
           mSayField( handwritingFont, 0, 1000, 10, true, NULL,
-                     "ABCDEFGHIJKLMNOPQRSTUVWXYZ.-,'?!/ 0123456789" ),
+                     "ABCDEFGHIJKLMNOPQRSTUVWXYZ.-,'?!/@ 0123456789" ),
           mDeathReason( NULL ),
           mShowHighlights( true ),
           mUsingSteam( false ),
@@ -28187,6 +28187,15 @@ void LivingLifePage::keyDown( unsigned char inASCII ) {
                 delete tokens;
                     
                 
+
+                // '@' is only typeable for the name hints, never sent
+                {
+                    char *w = typedText;
+                    for( char *r = typedText; *r != '\0'; r++ ) {
+                        if( *r != '@' ) *w++ = *r;
+                        }
+                    *w = '\0';
+                    }
 
                 if( strcmp( typedText, "" ) == 0 ) {
                     mSayField.unfocus();
