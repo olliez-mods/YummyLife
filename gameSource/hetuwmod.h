@@ -343,6 +343,7 @@ public:
 	static bool bAllowPhexMessageSending;
 	static bool bAllowPhexGameDataSending;
 	static bool bAllowLiveResources;
+	static bool bEnableQuickLoad;
 	static bool bDisplayGhostsAsSeparateFamily;
 	static bool bGPSEnabled;
 	static bool bAllowPhexAccessories;

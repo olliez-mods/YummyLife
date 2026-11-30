@@ -173,6 +173,7 @@ bool HetuwMod::bRequestLifeProfiles;
 bool HetuwMod::bAllowPhexMessageSending;
 bool HetuwMod::bAllowPhexGameDataSending;
 bool HetuwMod::bAllowLiveResources;
+bool HetuwMod::bEnableQuickLoad;
 bool HetuwMod::bDisplayGhostsAsSeparateFamily;
 bool HetuwMod::bGPSEnabled;
 bool HetuwMod::bAllowPhexAccessories;
@@ -495,6 +496,7 @@ void HetuwMod::init() {
 	bAllowPhexMessageSending = true;
 	bAllowPhexGameDataSending = true;
 	bAllowLiveResources = true;
+	bEnableQuickLoad = true;
 	bDisplayGhostsAsSeparateFamily = true;
 	bGPSEnabled = true;
 	bAllowPhexAccessories = true;
@@ -1053,6 +1055,7 @@ void HetuwMod::initSettings() {
 	yumConfig::registerSetting("render_all_danger_tiles_while_riding", bShowDangerTilesWhenRiding, {postComment: " // Always render red box over danger tiles even when riding a vehicle"});
 	yumConfig::registerSetting("AFK_auto_eat_hunger_threshold", iAfkHungerThreshold, {postComment: " // How many pips below max food triggers eating. We always eat if below 2 pips"});
 	yumConfig::registerSetting("enable_live_resources", bAllowLiveResources, {postComment: " // Enable live resources - to be downloaded from the repo (such as custom menu backgrounds, fonts, etc)"});
+	yumConfig::registerSetting("enable_quick_load", bEnableQuickLoad, {postComment: " // Show the main menu right away and keep loading resources in the background (disable to wait on the loading screen)"});
 	yumConfig::registerSetting("display_ghosts_as_separate_family", bDisplayGhostsAsSeparateFamily, {postComment: " // Display ghosts as a separate family in the family list"});
 	yumConfig::registerSetting("enable_gps", bGPSEnabled, {postComment: " // Enable GPS functionality if available on your server"});
 	yumConfig::registerSetting("enable_quick_bow", QuickBow::enabled, {postComment: " // Shift + take off backpack key (B) loads the bow from an arrow on the floor, in a pocket or backpack, or puts it away"});

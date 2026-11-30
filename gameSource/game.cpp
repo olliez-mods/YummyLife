@@ -655,13 +655,13 @@ static void startupServicesInit() {
 
 
 // Loading continues behind the main menu when this is on, and entering the
-// game waits for it.  settings/earlyMenu.ini = 0 goes back to the loading screen.
+// game waits for it.  enable_quick_load = false goes back to the loading screen.
 // A cache rebuild takes minutes, nobody should sit in the menu or log in for that.
 static void beginLoading() {
     char rebuilding = startSpriteLoading();
     loadingStarted = true;
 
-    if( ! rebuilding && SettingsManager::getIntSetting( "earlyMenu", 1 ) ) {
+    if( ! rebuilding && HetuwMod::bEnableQuickLoad ) {
         startupServicesInit();
         backgroundLoadActive = true;
         loadOverlayActive = true;
