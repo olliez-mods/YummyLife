@@ -14,6 +14,9 @@ using json = nlohmann::json;
 #include "minorGems/io/file/File.h"
 
 #include "hetuwmod.h"
+#include "emotion.h"
+#include "minitech.h"
+#include "minorGems/game/drawUtils.h"
 
 #include "minorGems/game/gameGraphics.h"
 
@@ -403,7 +406,161 @@ void YummyLife::livingLifeStep(){
     stepActiveRequest();
 }
 
+// Chat command hints: while typing "/...", list matching commands above the
+// chat box; if no command matches, list matching items (same search as the
+// minitech hint panel). Tab completes the selected line, Up/Down moves it.
+static const int HINT_MAX_LINES = 7;
+struct HintLine {
+    std::string label;
+    std::string completion;
+};
+static std::string hintLastText;
+static std::vector<HintLine> hintLines;
+static int hintTop = 0; // first visible row of the scrolling window
+static bool hintShowsItems = false;
+static int hintSel = 0;
+static bool hintPicked = false; // user moved the selection with Up/Down
+
+static void rebuildCommandHints(const std::string& typed) {
+    hintLines.clear();
+    hintTop = 0;
+    hintShowsItems = false;
+    hintSel = 0;
+    hintPicked = false;
+
+    std::vector<std::string> cmds;
+    static const char* transKeys[] = {
+        "dieCommand", "fpsCommand", "netCommand", "pingCommand",
+        "disconnectCommand", "familyCommand", "leaderCommand",
+        "followerCommand", "allyCommand", "unfollowCommand",
+        "propertyCommand", "orderCommand", "motherCommand",
+        "blacklistCommand", "noChatCommand", "yesChatCommand" };
+    for(const char* key : transKeys) cmds.push_back(translate(key));
+    for(const char* c : { "/REBORN", "/TUTORIAL", "/GPS", "/AFK" }) cmds.push_back(c);
+
+    SimpleVector<Emotion> emots = hetuwGetEmotions();
+    for(int i = 0; i < emots.size(); i++) {
+        const char* w = emots.getElementDirect(i).triggerWord;
+        if(w != NULL && w[0] == '/') cmds.push_back(w);
+    }
+
+    std::vector<std::string> hits;
+    for(const std::string& c : cmds) {
+        bool prefix = c.compare(0, typed.size(), typed) == 0;
+        bool hasArgs = typed.size() > c.size() && typed.compare(0, c.size(), c) == 0 && typed[c.size()] == ' ';
+        if(prefix || hasArgs) hits.push_back(c);
+    }
+
+    if(!hits.empty() || typed.size() < 2) {
+        for(const std::string& h : hits) hintLines.push_back({ h, h });
+        return;
+    }
+
+    // not a command anymore, so it's an item search
+    std::string search = typed.substr(1);
+    size_t b = search.find_first_not_of(' ');
+    size_t e = search.find_last_not_of(' ');
+    if(b == std::string::npos) return;
+    search = search.substr(b, e - b + 1);
+
+    std::vector<ObjectRecord*> found = minitech::searchHintObjects(search);
+    hintShowsItems = true;
+    for(ObjectRecord* o : found) {
+        std::string name = HetuwMod::livingLifePage->minitechGetDisplayObjectDescription(o->id);
+        hintLines.push_back({ name, "/" + name });
+    }
+}
+
+// Syncs hint state with the say field, returns true if a hint list is showing
+static bool refreshCommandHints() {
+    LivingLifePage* page = HetuwMod::livingLifePage;
+    if(page == NULL || !page->hetuwSayFieldIsFocused()) {
+        hintLastText.clear();
+        hintLines.clear();
+        return false;
+    }
+
+    char* raw = page->yummySayFieldText();
+    std::string typed = raw;
+    delete [] raw;
+    if(typed.empty() || typed[0] != '/') {
+        hintLastText.clear();
+        hintLines.clear();
+        return false;
+    }
+
+    if(typed != hintLastText) {
+        hintLastText = typed;
+        rebuildCommandHints(typed);
+    }
+    return !hintLines.empty();
+}
+
+// Tab completes the selected hint (key consumed). Enter on a hint the user
+// picked replaces the chat text with it, then falls through so it's submitted.
+bool YummyLife::chatHintKeyDown(unsigned char inASCII) {
+    if(inASCII != 9 && inASCII != 13) return false;
+    if(inASCII == 13 && !hintPicked) return false;
+    if(!refreshCommandHints()) return false;
+    if(hintSel >= (int)hintLines.size()) hintSel = 0;
+    HetuwMod::livingLifePage->yummySetSayFieldText(hintLines[hintSel].completion.c_str());
+    return inASCII == 9;
+}
+
+// Up/Down moves the hint selection. Returns true if the key was used.
+bool YummyLife::chatHintSpecialKeyDown(int inKeyCode) {
+    if(inKeyCode != MG_KEY_UP && inKeyCode != MG_KEY_DOWN) return false;
+    if(!refreshCommandHints()) return false;
+    int n = (int)hintLines.size();
+    hintSel += (inKeyCode == MG_KEY_DOWN) ? 1 : -1;
+    hintSel = (hintSel + n) % n;
+    hintPicked = true;
+    if(hintSel < hintTop) hintTop = hintSel;
+    if(hintSel >= hintTop + HINT_MAX_LINES) hintTop = hintSel - HINT_MAX_LINES + 1;
+    return true;
+}
+
+static void drawCommandHints() {
+    if(!refreshCommandHints()) return;
+    LivingLifePage* page = HetuwMod::livingLifePage;
+
+    std::vector<std::string> lines;
+    if(hintShowsItems) lines.push_back("items:");
+    int total = (int)hintLines.size();
+    int end = std::min(total, hintTop + HINT_MAX_LINES);
+    if(hintTop > 0) lines.push_back(std::to_string(hintTop) + " above");
+    int firstHintRow = (int)lines.size() - hintTop; // row index of hint 0
+    for(int i = hintTop; i < end; i++) lines.push_back(hintLines[i].label);
+    if(end < total) lines.push_back("+" + std::to_string(total - end) + " more");
+
+    HetuwFont* font = HetuwMod::customFont;
+    double scale = font->hetuwGetScaleFactor();
+    font->hetuwSetScaleFactor(scale * HetuwMod::guiScale);
+    double lineHeight = font->getFontHeight() * 1.1;
+    double pad = font->hetuwGetSpaceWidth() * 2;
+
+    double maxWidth = 0;
+    for(const std::string& l : lines) maxWidth = std::max(maxWidth, (double)font->measureString(l.c_str()));
+
+    // left edge lines up with where the chat text starts
+    doublePair paperPos = add(page->yummyNotePaperPos(), lastScreenViewCenter);
+    double left = paperPos.x - 160;
+    double bottom = paperPos.y + 150;
+
+    for(size_t i = 0; i < lines.size(); i++) {
+        doublePair pos = { left, bottom + lineHeight * (lines.size() - 1 - i) };
+        bool selected = (int)i - firstHintRow == hintSel;
+        if(selected) setDrawColor(0.25, 0.25, 0.25, 0.9);
+        else         setDrawColor(0, 0, 0, 0.8);
+        drawRect({ left + maxWidth / 2, pos.y }, maxWidth / 2 + pad, lineHeight / 2);
+        setDrawColor(1, 1, 1, 1);
+        font->drawString(lines[i].c_str(), { left, pos.y }, alignLeft);
+    }
+    font->hetuwSetScaleFactor(scale);
+}
+
 void YummyLife::livingLifeDraw(){
+    drawCommandHints();
     ChatLog::draw();
     if(AFK::isAFK()){
         HetuwFont *customFont = HetuwMod::customFont;

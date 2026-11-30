@@ -27861,6 +27861,7 @@ void LivingLifePage::keyDown( unsigned char inASCII ) {
 	bool commandKey = isCommandKeyDown();
 	bool shiftKey = isShiftKeyDown();
 
+    if( YummyLife::chatHintKeyDown( inASCII ) ) return;
 
     if (!vogMode && !vogPickerOn) {
         int keyCode_u = 85;
@@ -28705,6 +28706,8 @@ void LivingLifePage::specialKeyDown( int inKeyCode ) {
         // dead
         return;
         }
+
+    if( YummyLife::chatHintSpecialKeyDown( inKeyCode ) ) return;
 
 	if (!vogMode && HetuwMod::livingLifeSpecialKeyDown( inKeyCode )) return;
 

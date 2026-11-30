@@ -601,6 +601,9 @@ class LivingLifePage : public GamePage, public ActionListener {
 
 		void hetuwSetPanelOffsets();
 		bool hetuwSayFieldIsFocused() { return mSayField.isFocused(); }
+		char *yummySayFieldText() { return mSayField.getText(); } // caller deletes
+		void yummySetSayFieldText( const char *inText ) { mSayField.setText( inText ); }
+		doublePair yummyNotePaperPos() { return mNotePaperPosOffset; }
 		doublePair hetuwGetLastScreenViewCenter();
 		void hetuwDrawMainFont( const char* str, doublePair drawPos, TextAlignment align = alignLeft  );
 		double hetuwMeasureStringMainFont(const char* str);

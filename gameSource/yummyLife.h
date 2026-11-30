@@ -18,6 +18,10 @@ class YummyLife {
         static void livingLifeDraw();
         static bool handlePlayerCommand(char* inCommand);
 
+        // Chat "/" hint popup: return true if the key was consumed
+        static bool chatHintKeyDown(unsigned char inASCII);        // Tab completes
+        static bool chatHintSpecialKeyDown(int inKeyCode);         // Up/Down selects
+
         class Gallery{
             public:
                 static void initGallery(const char* galleryDirPath);

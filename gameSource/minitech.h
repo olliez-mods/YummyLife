@@ -126,6 +126,8 @@ public:
 	static std::vector<TransRecord*> sortProdTrans(std::vector<TransRecord*> unsortedTrans);
 	static void updateDrawTwoTech();
 	static void inputHintStrToSearch(std::string hintStr);
+	// Same search/sort/filter the hint panel uses, best match first
+	static std::vector<ObjectRecord*> searchHintObjects(std::string hintStr);
     static void changeCurrentHintObjId(int objID);
 
 	

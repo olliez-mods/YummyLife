@@ -1498,106 +1498,102 @@ void minitech::updateDrawTwoTech() {
 	}
 }
 
+// Searches objects by hint string and returns them in the same order and with
+// the same filtering that the hint panel uses (best match first, uncraftables
+// removed unless showUncraftables is on).
+std::vector<ObjectRecord*> minitech::searchHintObjects(string hintStr) {
+	vector<ObjectRecord*> result;
+	if (hintStr == "") return result;
+
+	int numHits = 0;
+	int numRemain = 0;
+	ObjectRecord **hitsSimpleVector = searchObjects( hintStr.c_str(),
+										 0,
+										 200,
+										 &numHits, &numRemain );
+	if (hitsSimpleVector == NULL) return result;
+
+	vector<ObjectRecord*> unsortedHits;
+	for (int i=0; i<numHits; i++) {
+		if( !showCommentsAndTagsInObjectDescription ) {
+			string strippedName = livingLifePage->minitechGetDisplayObjectDescription(hitsSimpleVector[i]->id);
+			if( strippedName.find(hintStr) != std::string::npos )
+				unsortedHits.push_back(hitsSimpleVector[i]);
+		} else {
+			unsortedHits.push_back(hitsSimpleVector[i]);
+		}
+	}
+	delete [] hitsSimpleVector;
+
+	if( unsortedHits.size() == 0 ) return result;
+
+	std::vector<std::string> hintWords = Tokenize( hintStr, "[\\s]+" );
+	std::vector<std::vector<std::string>> descWords(unsortedHits.size());
+
+	vector<std::size_t> index(unsortedHits.size());
+	iota(index.begin(), index.end(), 0);
+	sort(index.begin(), index.end(), [&](size_t a, size_t b) {
+		string aDesc;
+		string bDesc;
+		if( !showCommentsAndTagsInObjectDescription ) {
+			aDesc = livingLifePage->minitechGetDisplayObjectDescription(unsortedHits[a]->id);
+			bDesc = livingLifePage->minitechGetDisplayObjectDescription(unsortedHits[b]->id);
+		} else {
+			aDesc = stringToUpperCase(unsortedHits[a]->description);
+			bDesc = stringToUpperCase(unsortedHits[b]->description);
+		}
+
+		if( descWords[a].size() == 0 ) descWords[a] = Tokenize( aDesc, "[\\s]+" );
+		if( descWords[b].size() == 0 ) descWords[b] = Tokenize( bDesc, "[\\s]+" );
+		std::vector<std::string> aDescWords = descWords[a];
+		std::vector<std::string> bDescWords = descWords[b];
+
+		int aScore = 0;
+		int bScore = 0;
+
+		for ( int i=0; i<(int)hintWords.size(); i++ ) {
+			string hintWord = hintWords[i];
+			for ( int j=0; j<(int)aDescWords.size(); j++ ) {
+				if( hintWord.compare( aDescWords[j] ) == 0 ) aScore++;
+			}
+			for ( int k=0; k<(int)bDescWords.size(); k++ ) {
+				if( hintWord.compare( bDescWords[k] ) == 0 ) bScore++;
+			}
+		}
+
+		float aScoreF = (float)aScore / (float)aDescWords.size();
+		float bScoreF = (float)bScore / (float)bDescWords.size();
+
+		if( aScoreF == bScoreF ) {
+			return unsortedHits[a]->id < unsortedHits[b]->id;
+		} else {
+			return aScoreF > bScoreF;
+		}
+	});
+
+	for ( int i=0; i<(int)unsortedHits.size(); i++ ) {
+		ObjectRecord* o = unsortedHits[index[i]];
+		if ( showUncraftables || !isUncraftable(o->id) ) result.push_back(o);
+	}
+	return result;
+}
+
 void minitech::inputHintStrToSearch(string hintStr) {
 	lastHintStr = hintStr;
-    lastHintSearchNoResults = false;
+	lastHintSearchNoResults = false;
 	if (hintStr == "") {
 		changeHintObjOnTouch = true;
 	} else {
 		changeHintObjOnTouch = false;
-	
-		int numHits = 0;
-		int numRemain = 0;
-		ObjectRecord **hitsSimpleVector = searchObjects( hintStr.c_str(),
-											 0,
-											 200,
-											 &numHits, &numRemain );
-		
-		if (numHits > 0) {
-			vector<ObjectRecord*> unsortedHits;
-			for (int i=0; i<numHits; i++) {
-                if( !showCommentsAndTagsInObjectDescription ) {
-                    string strippedName = livingLifePage->minitechGetDisplayObjectDescription(hitsSimpleVector[i]->id);
-                    if( strippedName.find(hintStr) != std::string::npos )
-                        unsortedHits.push_back(hitsSimpleVector[i]);
-                } else {
-                    unsortedHits.push_back(hitsSimpleVector[i]);
-                }
-			}
-            
-            if( unsortedHits.size() > 0 ) {
-            
-                std::vector<std::string> hintWords = Tokenize( hintStr, "[\\s]+" );
-                std::vector<std::vector<std::string>> descWords(unsortedHits.size());
-                
-                vector<std::size_t> index(unsortedHits.size());
-                iota(index.begin(), index.end(), 0);
-                sort(index.begin(), index.end(), [&](size_t a, size_t b) { 
-                    // string aDesc(stringToUpperCase(unsortedHits[a]->description));
-                    // string bDesc(stringToUpperCase(unsortedHits[b]->description));
-                    // int aLDist = LevenshteinDistance(hintStr, aDesc); 
-                    // int bLDist = LevenshteinDistance(hintStr, bDesc);
-                    // return aLDist < bLDist;
-                    
-                    string aDesc;
-                    string bDesc;
-                    if( !showCommentsAndTagsInObjectDescription ) {
-                        aDesc = livingLifePage->minitechGetDisplayObjectDescription(unsortedHits[a]->id);
-                        bDesc = livingLifePage->minitechGetDisplayObjectDescription(unsortedHits[b]->id);
-                    } else {
-                        aDesc = stringToUpperCase(unsortedHits[a]->description);
-                        bDesc = stringToUpperCase(unsortedHits[b]->description);
-                    }
 
-                    if( descWords[a].size() == 0 ) descWords[a] = Tokenize( aDesc, "[\\s]+" );
-                    if( descWords[b].size() == 0 ) descWords[b] = Tokenize( bDesc, "[\\s]+" );                
-                    std::vector<std::string> aDescWords = descWords[a];
-                    std::vector<std::string> bDescWords = descWords[b];
-                    
-                    int aScore = 0;
-                    int bScore = 0;
-                    
-                    for ( int i=0; i<(int)hintWords.size(); i++ ) {
-                        string hintWord = hintWords[i];
-                        for ( int j=0; j<(int)aDescWords.size(); j++ ) {
-                            if( hintWord.compare( aDescWords[j] ) == 0 ) aScore++;
-                        }
-                        for ( int k=0; k<(int)bDescWords.size(); k++ ) {
-                            if( hintWord.compare( bDescWords[k] ) == 0 ) bScore++;
-                        }
-                    }
-                    
-                    float aScoreF = (float)aScore / (float)aDescWords.size();
-                    float bScoreF = (float)bScore / (float)bDescWords.size();
-                    
-                    if( aScoreF == bScoreF ) {
-                        return unsortedHits[a]->id < unsortedHits[b]->id;
-                    } else {
-                        return aScoreF > bScoreF;
-                    }
-                });
-                
-                vector<ObjectRecord*> sortedHits(unsortedHits.size());
-                for ( int i=0; i<(int)unsortedHits.size(); i++ ) {
-                    sortedHits[i] = unsortedHits[index[i]];
-                }
-                
-                if (showUncraftables) {
-                    currentHintObjId = sortedHits[0]->id;
-                    return;
-                } else {
-                    for ( int i=0; i<(int)sortedHits.size(); i++ ) {
-                        if ( !isUncraftable(sortedHits[i]->id) ) {
-                            currentHintObjId = sortedHits[i]->id;
-                            minitechMinimized = false;
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-        lastHintSearchNoResults = true;
-        changeHintObjOnTouch = true;
+		vector<ObjectRecord*> hits = searchHintObjects(hintStr);
+		if (hits.size() > 0) {
+			currentHintObjId = hits[0]->id;
+			if (!showUncraftables) minitechMinimized = false;
+			return;
+		}
+		lastHintSearchNoResults = true;
+		changeHintObjOnTouch = true;
 	}
 }
 
