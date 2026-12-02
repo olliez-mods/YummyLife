@@ -1771,9 +1771,16 @@ void specialKeyUp( int inKey ) {
     if( currentGamePage != NULL ) {
         currentGamePage->base_specialKeyUp( inKey );
         }
-	} 
+	}
+
+// the editor's layout is fixed, so its window can't be resized
+char isWindowResizable() {
+    return false;
+    }
 
 
+void onScreenSizeChanged( int inWidth, int inHeight ) {
+    } 
 
 
 char getUsesSound() {

@@ -537,6 +537,10 @@ void onScreenSizeChanged( int inWidth, int inHeight ) {
 	hetuwSetViewSize();
 }
 
+char isWindowResizable() {
+	return true;
+}
+
 char hetuwGetConfirmExitKey() {
 	return HetuwMod::charKey_ConfirmExit;
 }

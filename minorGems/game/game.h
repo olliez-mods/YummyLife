@@ -85,6 +85,9 @@ char *getHashSalt();
 
 void hetuwSetViewSize();
 void onScreenSizeChanged( int inWidth, int inHeight );
+
+// false if the window should not be user-resizable
+char isWindowResizable();
 char hetuwGetConfirmExitKey();
 
 // true if the game is already using this escape press to close something of

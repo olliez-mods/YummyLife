@@ -207,6 +207,7 @@ static char keyMapOn = true;
 
 // implemented by the game platform layer
 void gameWindowResized( int inWide, int inHigh );
+char isWindowResizable();
 
 // latest size from SDL_VIDEORESIZE events, applied once per frame
 static char windowResizePending = false;
@@ -1028,6 +1029,7 @@ void ScreenGL::setupSurface() {
     if( ! mFullScreen &&
         ! mForceSpecifiedDimensions &&
         ! mRecordingEvents && ! mPlaybackEvents &&
+        isWindowResizable() &&
         SettingsManager::getIntSetting( "resizableWindow", 1 ) ) {
         flags = flags | SDL_RESIZABLE;
         }
