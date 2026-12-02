@@ -106,7 +106,9 @@ void clearImportPreview() {
 
 static void usePreviewInfo( ImportFileInfo *inInfo ) {
     if( previewInfo != inInfo ) {
-        clearImportPreview();
+        if( previewInfo != NULL ) {
+            clearImportPreview();
+            }
         previewInfo = inInfo;
         }
     }

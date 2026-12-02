@@ -62,6 +62,18 @@ class EditorBundleImportPage : public GamePage, public ActionListener {
         // object row last hovered, -1 for none
         int mPreviewObject;
 
+        // transition row last hovered
+        int mPreviewTrans;
+
+        // picture under the pointer, -1 for none
+        int mHoverSlot;
+        char mHoverLocal;
+
+        // middle of each row of transition pictures, as last drawn
+        // far off screen when not shown
+        double mLocalCellsY;
+        double mBundleCellsY;
+
         int mSelected;
         int mScroll;
 
@@ -115,6 +127,8 @@ class EditorBundleImportPage : public GamePage, public ActionListener {
         void updateSoundButtons();
 
         void drawPreview( ImportFileInfo *inInfo );
+
+        void drawTransPreview( ImportFileInfo *inInfo );
 
     };
 

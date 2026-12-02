@@ -1485,6 +1485,20 @@ ImportFileInfo::ImportFileInfo( const char *inDirName,
 
 
 
+static void freeTransRow( ImportTransRow *inRow ) {
+    delete [] inRow->fileName;
+    delete [] inRow->text;
+
+    if( inRow->bundleText != NULL ) {
+        delete [] inRow->bundleText;
+        }
+    if( inRow->localText != NULL ) {
+        delete [] inRow->localText;
+        }
+    }
+
+
+
 ImportFileInfo::~ImportFileInfo() {
     delete [] mDirName;
     delete [] mFileName;
@@ -1511,8 +1525,7 @@ ImportFileInfo::~ImportFileInfo() {
     mKeptRemovals.deallocateStringElements();
 
     for( int i=0; i<mTransRows.size(); i++ ) {
-        delete [] mTransRows.getElement( i )->fileName;
-        delete [] mTransRows.getElement( i )->text;
+        freeTransRow( mTransRows.getElement( i ) );
         }
     }
 
@@ -2605,13 +2618,41 @@ static int resolveBundleID( ImportFileInfo *inInfo, int inID, char inFinal ) {
 
 
 
-static std::string getShortIDName( ImportFileInfo *inInfo, int inID,
-                                   char inFromBundle ) {
-    if( inID == 0 ) {
-        return "nothing";
+const char *importGetTransSlotWord( int inID, int inSlot, int inNewTarget ) {
+    if( inSlot == 0 ) {
+        if( inID == -1 ) {
+            return "time";
+            }
+        if( inID == -2 ) {
+            return "default";
+            }
+        return "empty hand";
         }
-    if( inID == -1 ) {
-        return "time";
+    if( inSlot == 1 ) {
+        if( inID == 0 ) {
+            return "person";
+            }
+        if( inID == -1 && inNewTarget == 0 ) {
+            return "use/eat";
+            }
+        if( inID == -1 ) {
+            return "ground";
+            }
+        return "default";
+        }
+    if( inSlot == 2 && inID == 0 ) {
+        return "empty hand";
+        }
+    return "nothing";
+    }
+
+
+
+static std::string getShortIDName( ImportFileInfo *inInfo, int inID,
+                                   char inFromBundle,
+                                   int inSlot, int inNewTarget ) {
+    if( inID <= 0 ) {
+        return importGetTransSlotWord( inID, inSlot, inNewTarget );
         }
 
     std::string name;
@@ -2652,10 +2693,10 @@ static std::string getShortIDName( ImportFileInfo *inInfo, int inID,
 static char *makeTransText( ImportFileInfo *inInfo, const int *inIDs,
                             const char *inSuffix, char inFromBundle ) {
     std::string text =
-        getShortIDName( inInfo, inIDs[0], inFromBundle ) + " + " +
-        getShortIDName( inInfo, inIDs[1], inFromBundle ) + " = " +
-        getShortIDName( inInfo, inIDs[2], inFromBundle ) + " + " +
-        getShortIDName( inInfo, inIDs[3], inFromBundle );
+        getShortIDName( inInfo, inIDs[0], inFromBundle, 0, inIDs[3] ) + " + " +
+        getShortIDName( inInfo, inIDs[1], inFromBundle, 1, inIDs[3] ) + " = " +
+        getShortIDName( inInfo, inIDs[2], inFromBundle, 2, inIDs[3] ) + " + " +
+        getShortIDName( inInfo, inIDs[3], inFromBundle, 3, inIDs[3] );
 
     if( inSuffix[0] != '\0' ) {
         text += "  ";
@@ -2679,8 +2720,7 @@ static int findString( SimpleVector<char*> *inList, const char *inString ) {
 
 static void updateTransRows( ImportFileInfo *inInfo ) {
     for( int i=0; i<inInfo->mTransRows.size(); i++ ) {
-        delete [] inInfo->mTransRows.getElement( i )->fileName;
-        delete [] inInfo->mTransRows.getElement( i )->text;
+        freeTransRow( inInfo->mTransRows.getElement( i ) );
         }
     inInfo->mTransRows.deleteAll();
 
@@ -2733,6 +2773,16 @@ static void updateTransRows( ImportFileInfo *inInfo ) {
         ImportTransRow row;
         row.bundleIndex = i;
         row.outsideBundle = false;
+        row.hasBundle = true;
+        row.hasLocal = false;
+        row.bundleText = stringDuplicate( data );
+        row.localText = NULL;
+
+        for( int k=0; k<4; k++ ) {
+            row.bundleIDs[k] = ids[k];
+            row.localIDs[k] = 0;
+            row.changed[k] = false;
+            }
         row.kind = IMPORT_TRANS_NEW;
 
         if( anyUnresolved ) {
@@ -2765,6 +2815,28 @@ static void updateTransRows( ImportFileInfo *inInfo ) {
             ( row.kind == IMPORT_TRANS_NEW ||
               row.kind == IMPORT_TRANS_DIFFERS ) &&
             inInfo->mTransEnabled.getElementDirect( i );
+
+        if( localName != NULL ) {
+            char *local = readTransFile( localName );
+            const char *localSuffix;
+
+            if( local != NULL &&
+                parseTransName( localName, &( row.localIDs[0] ),
+                                &( row.localIDs[1] ), &localSuffix ) &&
+                sscanf( local, "%d %d", &( row.localIDs[2] ),
+                        &( row.localIDs[3] ) ) == 2 ) {
+
+                row.hasLocal = true;
+                row.localText = local;
+
+                for( int k=0; k<4; k++ ) {
+                    row.changed[k] = ( mapped[k] != row.localIDs[k] );
+                    }
+                }
+            else if( local != NULL ) {
+                delete [] local;
+                }
+            }
 
         row.fileName =
             stringDuplicate( localName != NULL ? localName : name );
@@ -2829,10 +2901,8 @@ static void updateTransRows( ImportFileInfo *inInfo ) {
         if( local == NULL ) {
             continue;
             }
-        int numRead = sscanf( local, "%d %d", &( ids[2] ), &( ids[3] ) );
-        delete [] local;
-
-        if( numRead != 2 ) {
+        if( sscanf( local, "%d %d", &( ids[2] ), &( ids[3] ) ) != 2 ) {
+            delete [] local;
             continue;
             }
 
@@ -2852,12 +2922,23 @@ static void updateTransRows( ImportFileInfo *inInfo ) {
 
         if( usesCategory ) {
             // bundles can't carry these yet, so they are never removed
+            delete [] local;
             continue;
             }
 
         ImportTransRow row;
         row.kind = IMPORT_TRANS_REMOVE;
         row.bundleIndex = -1;
+        row.hasBundle = false;
+        row.hasLocal = true;
+        row.bundleText = NULL;
+        row.localText = local;
+
+        for( int k=0; k<4; k++ ) {
+            row.bundleIDs[k] = 0;
+            row.localIDs[k] = ids[k];
+            row.changed[k] = false;
+            }
         row.outsideBundle = outside;
         row.enabled =
             ( findString( &( inInfo->mKeptRemovals ), stem.c_str() ) == -1 );

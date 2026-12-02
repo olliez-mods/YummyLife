@@ -72,6 +72,21 @@ typedef struct ImportTransRow {
         char *fileName;
 
         char *text;
+
+        // actor, target, new actor, new target
+        // the bundle's side is in the bundle's IDs
+        char hasBundle;
+        int bundleIDs[4];
+
+        char hasLocal;
+        int localIDs[4];
+
+        // true where the bundle differs from the local one
+        char changed[4];
+
+        // file text, NULL if that side is missing
+        char *bundleText;
+        char *localText;
     } ImportTransRow;
 
 
@@ -101,6 +116,10 @@ typedef struct ImportAsset {
         // sounds only, "AIFF" or "OGG"
         char soundType[8];
     } ImportAsset;
+
+
+// what the special ID in a transition slot (0 to 3) means
+const char *importGetTransSlotWord( int inID, int inSlot, int inNewTarget );
 
 
 class ImportFileInfo {

@@ -12,6 +12,7 @@
 
 #include "importer.h"
 #include "importPreview.h"
+#include "objectBank.h"
 
 
 
@@ -26,8 +27,15 @@ extern Font *smallFont;
 
 // picture of the hovered object, under the bundle list
 #define PREVIEW_TOP 68
-#define PREVIEW_BOTTOM -122
+#define PREVIEW_BOTTOM -102
+#define SOUND_HEADING_Y -114
 #define SOUND_BUTTON_Y -142
+
+// the transition picture view uses the sound area too
+#define TRANS_BOTTOM -165
+#define CELL_WIDE 76
+#define CELL_HIGH 56
+#define CELL_STEP 96
 
 #define LIST_LEFT -620
 #define LIST_RIGHT -256
@@ -58,6 +66,11 @@ EditorBundleImportPage::EditorBundleImportPage()
           mEatSoundButton( smallFont, -391, SOUND_BUTTON_Y, "Eat" ),
           mDecaySoundButton( smallFont, -299, SOUND_BUTTON_Y, "Decay" ),
           mPreviewObject( -1 ),
+          mPreviewTrans( 0 ),
+          mHoverSlot( -1 ),
+          mHoverLocal( false ),
+          mLocalCellsY( -10000 ),
+          mBundleCellsY( -10000 ),
           mSelected( -1 ),
           mScroll( 0 ),
           mObjectScroll( 0 ),
@@ -218,7 +231,8 @@ void EditorBundleImportPage::updateSoundButtons() {
     for( int i=0; i<4; i++ ) {
         int state = 0;
 
-        if( info != NULL && ! mImporting && mPreviewObject >= 0 ) {
+        if( info != NULL && ! mImporting && ! mShowTrans &&
+            mPreviewObject >= 0 ) {
             state = importPreviewSoundState( info, mPreviewObject, i );
             }
 
@@ -250,6 +264,8 @@ void EditorBundleImportPage::select( int inIndex ) {
 
     clearImportPreview();
 
+    mPreviewTrans = 0;
+    mHoverSlot = -1;
     mPreviewObject = -1;
     ImportFileInfo *selected = importGetFileInfo( mSelected );
 
@@ -311,6 +327,9 @@ static char *fitText( const char *inText, int inMaxChars ) {
 
 
 static void drawSmall( const char *inText, double inX, double inY );
+
+static double drawWrapped( const char *inText, double inX, double inY,
+                           int inPerLine, int inMaxLines );
 
 
 
@@ -715,7 +734,25 @@ void EditorBundleImportPage::pointerDown( float inX, float inY ) {
 
 
 void EditorBundleImportPage::pointerMove( float inX, float inY ) {
-    if( mImporting || mShowTrans || mObjectRowCount == 0 ||
+    mHoverSlot = -1;
+
+    if( mShowTrans && inX >= LIST_LEFT && inX <= LIST_RIGHT ) {
+        double rows[2] = { mLocalCellsY, mBundleCellsY };
+
+        for( int r=0; r<2; r++ ) {
+            if( fabs( inY - rows[r] ) <= CELL_HIGH / 2 ) {
+                int slot = (int)( ( inX - LIST_LEFT ) / CELL_STEP );
+                double within = inX - LIST_LEFT - slot * CELL_STEP;
+
+                if( slot < 4 && within <= CELL_WIDE ) {
+                    mHoverSlot = slot;
+                    mHoverLocal = ( r == 0 );
+                    }
+                }
+            }
+        }
+
+    if( mImporting || mObjectRowCount == 0 ||
         inX < DETAIL_LEFT || inX > DETAIL_RIGHT ) {
         // keeps the last one, so the sound buttons can be reached
         return;
@@ -731,15 +768,315 @@ void EditorBundleImportPage::pointerMove( float inX, float inY ) {
                           OBJECT_ROW_HIGH );
 
     if( row >= 0 && row < mObjectRowCount &&
-        mObjectScroll + row < info->mObjectIDs.size() ) {
+        mObjectScroll + row < getListSize( info ) ) {
 
-        setPreviewObject( mObjectScroll + row );
+        if( mShowTrans ) {
+            mPreviewTrans = mObjectScroll + row;
+            }
+        else {
+            setPreviewObject( mObjectScroll + row );
+            }
         }
     }
 
 
 
+static const char *slotNames[4] =
+    { "Actor", "Target", "New actor", "New target" };
+
+
+// full name of an object in a transition slot, destroyed by caller
+static char *getSlotName( ImportFileInfo *inInfo, ImportTransRow *inRow,
+                          int inSlot, char inLocal ) {
+    int *ids = inLocal ? inRow->localIDs : inRow->bundleIDs;
+    int id = ids[ inSlot ];
+
+    if( id <= 0 ) {
+        return stringDuplicate(
+            importGetTransSlotWord( id, inSlot, ids[3] ) );
+        }
+
+    if( ! inLocal ) {
+        int index = inInfo->mObjectIDs.getElementIndex( id );
+
+        if( index != -1 ) {
+            return autoSprintf(
+                "%s (%d)",
+                inInfo->mObjectNames.getElementDirect( index ), id );
+            }
+        }
+
+    ObjectRecord *o = getObject( id, true );
+
+    if( o != NULL && o->description != NULL ) {
+        return autoSprintf( "%s (%d)", o->description, id );
+        }
+    return autoSprintf( "missing object (%d)", id );
+    }
+
+
+
+static void drawTransCells( ImportFileInfo *inInfo, ImportTransRow *inRow,
+                            char inLocal, double inY ) {
+    int *ids = inLocal ? inRow->localIDs : inRow->bundleIDs;
+
+    for( int k=0; k<4; k++ ) {
+        double left = LIST_LEFT + k * CELL_STEP;
+        doublePair center = { left + CELL_WIDE / 2, inY };
+
+        int id = ids[k];
+
+        int index = -1;
+
+        if( ! inLocal && id > 0 ) {
+            index = inInfo->mObjectIDs.getElementIndex( id );
+            }
+
+        // where this object comes from, and whether it will be there
+        char fromBundle = false;
+        char missing = false;
+
+        if( index != -1 ) {
+            int action = inInfo->mObjectActions.getElementDirect( index );
+            int state = inInfo->mObjectStates.getElementDirect( index );
+
+            if( action != IMPORT_ACTION_SKIP ) {
+                fromBundle = true;
+                }
+            else if( state != IMPORT_STATE_IDENTICAL &&
+                     state != IMPORT_STATE_SAME_NAME ) {
+                fromBundle = true;
+                missing = true;
+                }
+            }
+        else if( id > 0 && getObject( id, true ) == NULL ) {
+            missing = true;
+            }
+
+        if( missing ) {
+            setDrawColor( 1, 0.3, 0.3, 1 );
+            }
+        else if( ! inLocal && inRow->changed[k] ) {
+            setDrawColor( 1, 0.85, 0.3, 1 );
+            }
+        else {
+            setDrawColor( 0.5, 0.5, 0.5, 1 );
+            }
+        drawRect( left, inY - CELL_HIGH / 2,
+                  left + CELL_WIDE, inY + CELL_HIGH / 2 );
+
+        setDrawColor( 0.5, 0.5, 0.5, 1 );
+        drawRect( left + 3, inY - CELL_HIGH / 2 + 3,
+                  left + CELL_WIDE - 3, inY + CELL_HIGH / 2 - 3 );
+
+        if( id <= 0 ) {
+            setDrawColor( 0, 0, 0, 1 );
+            smallFont->drawString(
+                importGetTransSlotWord( id, k, ids[3] ), center,
+                alignCenter );
+            }
+        else if( fromBundle ) {
+            drawImportPreviewObject( inInfo, index, center,
+                                     CELL_WIDE - 10, CELL_HIGH - 10 );
+            }
+        else {
+            drawLocalPreviewObject( id, center,
+                                    CELL_WIDE - 10, CELL_HIGH - 10 );
+            }
+
+        if( k < 3 ) {
+            setDrawColor( 1, 1, 1, 1 );
+            doublePair sign = { left + CELL_WIDE + 10, inY };
+            smallFont->drawString( k == 1 ? "=" : "+", sign, alignCenter );
+            }
+        }
+
+    setDrawColor( 1, 1, 1, 1 );
+    }
+
+
+
+#define NUM_TRANS_SETTINGS 9
+
+// the numbers after the two results on a transition's first line
+static void readTransSettings( const char *inText, double *outValues ) {
+    double defaults[ NUM_TRANS_SETTINGS ] = { 0, 0, 0, 0, 0, 0, 1, 0, 0 };
+
+    memcpy( outValues, defaults, sizeof( defaults ) );
+
+    if( inText != NULL ) {
+        sscanf( inText, "%*d %*d %lf %lf %lf %lf %lf %lf %lf %lf %lf",
+                &( outValues[0] ), &( outValues[1] ), &( outValues[2] ),
+                &( outValues[3] ), &( outValues[4] ), &( outValues[5] ),
+                &( outValues[6] ), &( outValues[7] ), &( outValues[8] ) );
+        }
+    }
+
+
+
+// destroyed by caller
+static char *describeSetting( int inIndex, double inValue ) {
+    const char *names[ NUM_TRANS_SETTINGS ] =
+        { "Decay", "Actor min use", "Target min use",
+          "Actor use reversed", "Target use reversed",
+          "Move type", "Move distance",
+          "Actor use kept", "Target use kept" };
+
+    if( inIndex == 0 ) {
+        if( inValue < 0 ) {
+            return autoSprintf( "Decay: %d epochs", (int)( -inValue ) );
+            }
+        return autoSprintf( "Decay: %d sec", (int)inValue );
+        }
+    if( inIndex == 1 || inIndex == 2 ) {
+        return autoSprintf( "%s: %.2f", names[ inIndex ], inValue );
+        }
+    if( inIndex == 5 || inIndex == 6 ) {
+        return autoSprintf( "%s: %d", names[ inIndex ], (int)inValue );
+        }
+    return autoSprintf( "%s: %s", names[ inIndex ],
+                        inValue != 0 ? "yes" : "no" );
+    }
+
+
+
+void EditorBundleImportPage::drawTransPreview( ImportFileInfo *inInfo ) {
+    mLocalCellsY = -10000;
+    mBundleCellsY = -10000;
+
+    if( mImporting || inInfo->mTransRows.size() == 0 ) {
+        return;
+        }
+
+    if( mPreviewTrans >= inInfo->mTransRows.size() ) {
+        mPreviewTrans = inInfo->mTransRows.size() - 1;
+        }
+    ImportTransRow *row = inInfo->mTransRows.getElement( mPreviewTrans );
+
+    setDrawColor( 0.15, 0.15, 0.15, 1 );
+    drawRect( LIST_LEFT - 4, TRANS_BOTTOM, LIST_RIGHT + 4, PREVIEW_TOP + 4 );
+    setDrawColor( 1, 1, 1, 1 );
+
+    char showLocal = row->hasLocal;
+    char showBundle = row->hasBundle;
+
+    const char *localLabel = "yours";
+    const char *bundleLabel = "bundle";
+
+    if( row->kind == IMPORT_TRANS_REMOVE ) {
+        localLabel = row->enabled ? "yours, will be REMOVED" : "yours, kept";
+        }
+    else if( row->kind == IMPORT_TRANS_NEW ) {
+        bundleLabel = "bundle, new to you";
+        }
+    else if( row->kind == IMPORT_TRANS_IDENTICAL ) {
+        bundleLabel = "bundle, same as yours";
+        showLocal = false;
+        }
+    else if( row->kind == IMPORT_TRANS_UNRESOLVED ) {
+        bundleLabel = "bundle, red object won't be here";
+        }
+
+    double y = PREVIEW_TOP - 8;
+
+    if( showLocal ) {
+        drawSmall( localLabel, LIST_LEFT, y );
+        mLocalCellsY = y - 8 - CELL_HIGH / 2;
+        drawTransCells( inInfo, row, true, mLocalCellsY );
+        y -= CELL_HIGH + 26;
+        }
+    if( showBundle ) {
+        drawSmall( bundleLabel, LIST_LEFT, y );
+        mBundleCellsY = y - 8 - CELL_HIGH / 2;
+        drawTransCells( inInfo, row, false, mBundleCellsY );
+        y -= CELL_HIGH + 26;
+        }
+
+    if( mHoverSlot != -1 &&
+        ( mHoverLocal ? showLocal : showBundle ) ) {
+
+        char *name = getSlotName( inInfo, row, mHoverSlot, mHoverLocal );
+        char *full = autoSprintf( "%s: %s", slotNames[ mHoverSlot ], name );
+        drawWrapped( full, LIST_LEFT, y, 44, 3 );
+        delete [] full;
+        delete [] name;
+        return;
+        }
+
+    double local[ NUM_TRANS_SETTINGS ];
+    double bundle[ NUM_TRANS_SETTINGS ];
+    double defaults[ NUM_TRANS_SETTINGS ];
+
+    readTransSettings( row->localText, local );
+    readTransSettings( row->bundleText, bundle );
+    readTransSettings( NULL, defaults );
+
+    char both = ( showLocal && showBundle );
+    double *main = showBundle ? bundle : local;
+
+    int linesLeft = (int)( ( y - TRANS_BOTTOM ) / 15 );
+    int numHidden = 0;
+    int numShown = 0;
+
+    // differences first, then the other settings that aren't the default
+    for( int pass=0; pass<2; pass++ ) {
+        for( int i=0; i<NUM_TRANS_SETTINGS; i++ ) {
+            char differs = ( both && local[i] != bundle[i] );
+
+            if( differs != ( pass == 0 ) ||
+                ( ! differs && main[i] == defaults[i] ) ) {
+                continue;
+                }
+            if( linesLeft <= 1 ) {
+                numHidden++;
+                continue;
+                }
+
+            char *line = describeSetting( i, main[i] );
+
+            if( differs ) {
+                char *was = describeSetting( i, local[i] );
+                const char *value = strstr( was, ": " );
+
+                char *longLine = autoSprintf(
+                    "%s  (yours %s)", line,
+                    value != NULL ? value + 2 : was );
+                delete [] line;
+                delete [] was;
+                line = longLine;
+
+                setDrawColor( 1, 0.85, 0.3, 1 );
+                }
+            drawSmall( line, LIST_LEFT, y );
+            delete [] line;
+            setDrawColor( 1, 1, 1, 1 );
+
+            y -= 15;
+            linesLeft--;
+            numShown++;
+            }
+        }
+
+    setDrawColor( 0.6, 0.6, 0.6, 1 );
+
+    if( numHidden > 0 ) {
+        char *more = autoSprintf( "+ %d more settings..", numHidden );
+        drawSmall( more, LIST_LEFT, y );
+        delete [] more;
+        }
+    else if( linesLeft > 0 ) {
+        drawSmall( "Hover a picture for its name", LIST_LEFT, y );
+        }
+    setDrawColor( 1, 1, 1, 1 );
+    }
+
+
+
 void EditorBundleImportPage::drawPreview( ImportFileInfo *inInfo ) {
+    if( mShowTrans ) {
+        drawTransPreview( inInfo );
+        return;
+        }
     if( mImporting || mPreviewObject < 0 ||
         mPreviewObject >= inInfo->mObjectIDs.size() ) {
         return;
@@ -789,6 +1126,18 @@ void EditorBundleImportPage::drawPreview( ImportFileInfo *inInfo ) {
         }
 
     setDrawColor( 1, 1, 1, 1 );
+
+    char anySound = false;
+
+    for( int i=0; i<PREVIEW_NUM_SOUND_SLOTS; i++ ) {
+        if( importPreviewSoundState( inInfo, mPreviewObject, i ) != 0 ) {
+            anySound = true;
+            }
+        }
+
+    drawSmall( anySound ? "Play its sounds  (+ = new to you):" :
+                          "This object has no sounds.",
+               LIST_LEFT + 6, SOUND_HEADING_Y );
     }
 
 
@@ -820,22 +1169,39 @@ void EditorBundleImportPage::specialKeyDown( int inKeyCode ) {
 
 
 
-// draws text in chunks of inPerLine characters, returns the new y
+// draws text in lines of up to inPerLine characters, breaking at spaces
+// where it can, returns the new y
 static double drawWrapped( const char *inText, double inX, double inY,
                            int inPerLine, int inMaxLines ) {
-    int length = strlen( inText );
+    const char *next = inText;
 
-    for( int line=0; line<inMaxLines && line * inPerLine < length; line++ ) {
-        char *part = stringDuplicate( &( inText[ line * inPerLine ] ) );
+    for( int line=0; line<inMaxLines && next[0] != '\0'; line++ ) {
+        int length = (int)strlen( next );
 
-        if( (int)strlen( part ) > inPerLine ) {
-            part[ inPerLine ] = '\0';
+        if( length > inPerLine ) {
+            length = inPerLine;
+
+            int space = inPerLine;
+            while( space > 0 && next[ space ] != ' ' ) {
+                space--;
+                }
+            if( space > inPerLine / 2 ) {
+                length = space;
+                }
             }
+
+        char *part = stringDuplicate( next );
+        part[ length ] = '\0';
 
         doublePair pos = { inX, inY };
         smallFont->drawString( part, pos, alignLeft );
         delete [] part;
 
+        next += length;
+
+        while( next[0] == ' ' ) {
+            next++;
+            }
         inY -= 16;
         }
     return inY;
