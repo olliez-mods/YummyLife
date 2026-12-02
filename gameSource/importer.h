@@ -78,7 +78,7 @@ typedef struct ImportTransRow {
 // Import page support.
 //
 // Bundles are never imported automatically.  importScanFolders() lists
-// the .oxz files in import_add and import_replace without importing them.
+// the .oxz files in the import folder without importing them.
 //
 // Importing needs the sprite and sound banks loaded.  New sprites and
 // sounds go live at once, but objects and animations are only saved to
@@ -86,15 +86,11 @@ typedef struct ImportTransRow {
 
 class ImportFileInfo {
     public:
-        ImportFileInfo( const char *inDirName, const char *inFileName,
-                        char inFolderIsReplace );
+        ImportFileInfo( const char *inDirName, const char *inFileName );
         ~ImportFileInfo();
 
         char *mDirName;
         char *mFileName;
-
-        // true if the file sits in import_replace
-        char mFolderIsReplace;
 
         // false if unreadable, or the hash in the file name is wrong
         char mScanned;

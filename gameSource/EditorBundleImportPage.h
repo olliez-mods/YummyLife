@@ -11,7 +11,7 @@
 
 
 
-// Lists the .oxz bundles waiting in import_add and import_replace.
+// Lists the .oxz bundles waiting in the import folder.
 // Nothing is imported until the user asks for it.
 class ImportFileInfo;
 

@@ -1470,11 +1470,9 @@ void initModLoaderFinish() {
 
 
 ImportFileInfo::ImportFileInfo( const char *inDirName,
-                                const char *inFileName,
-                                char inFolderIsReplace )
+                                const char *inFileName )
         : mDirName( stringDuplicate( inDirName ) ),
           mFileName( stringDuplicate( inFileName ) ),
-          mFolderIsReplace( inFolderIsReplace ),
           mScanned( false ),
           mTitle( NULL ), mDescription( NULL ), mFormatVersion( 0 ),
           mNumBlocks( 0 ),
@@ -1897,10 +1895,6 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
                     action = IMPORT_ACTION_REPLACE;
                     }
                 }
-            else if( flag == IMPORT_FLAG_NONE && inInfo->mFolderIsReplace &&
-                     state != IMPORT_STATE_NEW ) {
-                action = IMPORT_ACTION_REPLACE;
-                }
 
             *( inInfo->mObjectStates.getElement( objectIndex ) ) = state;
             *( inInfo->mObjectActions.getElement( objectIndex ) ) = action;
@@ -1918,7 +1912,11 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
 
 
 
-static void scanImportFolder( const char *inDirName, char inIsReplace ) {
+#define IMPORT_DIR "import"
+
+
+
+static void scanImportFolder( const char *inDirName ) {
     File dir( NULL, inDirName );
 
     if( ! dir.exists() ) {
@@ -1937,7 +1935,7 @@ static void scanImportFolder( const char *inDirName, char inIsReplace ) {
 
         if( strstr( name, ".oxz" ) != NULL ) {
             ImportFileInfo *info =
-                new ImportFileInfo( inDirName, name, inIsReplace );
+                new ImportFileInfo( inDirName, name );
 
             previewImportFile( info );
             importFileInfos.push_back( info );
@@ -1956,8 +1954,7 @@ int importScanFolders() {
         }
     importFileInfos.deleteAll();
 
-    scanImportFolder( "import_add", false );
-    scanImportFolder( "import_replace", true );
+    scanImportFolder( IMPORT_DIR );
 
     return importFileInfos.size();
     }
@@ -2107,7 +2104,6 @@ static void beginImportBackup( ImportFileInfo *inInfo ) {
         }
 
     writeBackupText( "source.txt", inInfo->mFileName );
-    writeBackupText( "sourcefolder.txt", inInfo->mDirName );
 
     // keeps the bundle itself, so undo can put it back in its import folder
     File *bundle = getImportFile( inInfo );
@@ -2351,11 +2347,10 @@ char importUndoLast() {
 
     // put the bundle back where it came from, so it can be imported again
     char *bundleName = readBackupText( root, "source.txt" );
-    char *bundleFolder = readBackupText( root, "sourcefolder.txt" );
     File *bundleCopy = root->getChildFile( "bundle.oxz" );
 
-    if( bundleName != NULL && bundleFolder != NULL && bundleCopy->exists() ) {
-        File folder( NULL, bundleFolder );
+    if( bundleName != NULL && bundleCopy->exists() ) {
+        File folder( NULL, IMPORT_DIR );
         makeDirIfNeeded( &folder );
 
         File *dest = folder.getChildFile( bundleName );
@@ -2378,9 +2373,6 @@ char importUndoLast() {
 
     if( bundleName != NULL ) {
         delete [] bundleName;
-        }
-    if( bundleFolder != NULL ) {
-        delete [] bundleFolder;
         }
 
     File *undone = root->getChildFile( "undone.txt" );

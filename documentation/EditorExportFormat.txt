@@ -152,7 +152,7 @@ object 31 mode=replace 2210#
 
 mode=replace means the object replaces the receiver's object with the same ID.
 mode=new means it is added as a new object.  Importers that don't know the mode
-ignore it.  Without a mode, the import_add or import_replace folder decides.
+ignore it.  Without a mode, it is added.
 
 mode=ref marks an object that is only in the bundle because a transition uses
 it.  It is added if the receiver doesn't have it, and never overwrites by

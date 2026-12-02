@@ -39,13 +39,13 @@ EditorBundleImportPage::EditorBundleImportPage()
         : mObjectEditorButton( mainFont, 0, 260, "Objects" ),
           mExportEditorButton( mainFont, -210, 260, "Export" ),
           mLoadButton( mainFont, 300, 260, "Load Imports" ),
-          mModeButton( mainFont, -480, -230, "Mode: ADD" ),
-          mSkipIdenticalButton( smallFont, 480, -200, "Skip Identical" ),
-          mTransButton( smallFont, 270, -200, "Show Transitions" ),
+          mModeButton( smallFont, -540, -240, "Mode: ADD" ),
+          mSkipIdenticalButton( smallFont, 480, -240, "Skip Identical" ),
+          mTransButton( smallFont, 270, -240, "Show Transitions" ),
           mShowTrans( false ),
-          mStartButton( mainFont, -190, -230, "Start Import" ),
-          mRemoveButton( mainFont, 110, -230, "Remove Import" ),
-          mDeleteButton( mainFont, 400, -230, "Delete Import" ),
+          mStartButton( smallFont, -370, -240, "Start Import" ),
+          mRemoveButton( smallFont, -200, -240, "Remove Import" ),
+          mDeleteButton( smallFont, -30, -240, "Delete Import" ),
           mUndoButton( mainFont, -360, -150, "Undo Last Import" ),
           mSelected( -1 ),
           mScroll( 0 ),
@@ -180,7 +180,7 @@ void EditorBundleImportPage::select( int inIndex ) {
     ImportFileInfo *info = importGetFileInfo( mSelected );
 
     if( info != NULL ) {
-        mModeReplace = info->mFolderIsReplace;
+        mModeReplace = false;
 
         if( mModeReplace ) {
             mModeButton.setLabelText( "Mode: REPLACE" );
@@ -698,12 +698,8 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
             name = info->mTitle;
             }
 
-        char *fitName = fitText( name, 26 );
-        char *row = autoSprintf( "%s  %s",
-                                 info->mFolderIsReplace ? "[REPLACE]" : "[ADD]",
-                                 fitName );
-        drawSmall( row, LIST_LEFT + 6, y );
-        delete [] row;
+        char *fitName = fitText( name, 36 );
+        drawSmall( fitName, LIST_LEFT + 6, y );
         delete [] fitName;
         }
 
@@ -711,12 +707,10 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
 
     if( numFiles == 0 ) {
         drawSmall( "No bundles loaded.", LIST_LEFT + 6, ROW_TOP );
-        drawSmall( "Put .oxz files in import_add",
+        drawSmall( "Put .oxz files in the import",
                    LIST_LEFT + 6, ROW_TOP - 20 );
-        drawSmall( "or import_replace, then press",
+        drawSmall( "folder, then press Load Imports.",
                    LIST_LEFT + 6, ROW_TOP - 36 );
-        drawSmall( "Load Imports.",
-                   LIST_LEFT + 6, ROW_TOP - 52 );
         }
     else if( numFiles > NUM_ROWS ) {
         char *more = autoSprintf( "%d bundles, use up/down to scroll",
@@ -977,9 +971,9 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                             "exp %s", getShortActionName( defaultAction ) );
                         }
                     else {
-                        // old bundle, the import folder picked it
+                        // old bundle, it has no mode
                         noteText = autoSprintf(
-                            "folder %s",
+                            "was %s",
                             getShortActionName( defaultAction ) );
                         }
 
