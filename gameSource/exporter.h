@@ -24,8 +24,9 @@ SimpleVector<int> *getExportReferenceObjects();
 // transitions that go in the bundle, any that involve an exported object
 int getExportTransitionCount();
 
-// transitions left out because they involve a category
-int getExportCategoryTransitionsLeftOut();
+// categories that go in the bundle: ones an exported object is in or is the
+// parent of, and ones the transitions use
+int getExportCategoryCount();
 
 // export objects plus reference objects, sorted
 void getFullExportList( SimpleVector<int> *outList );

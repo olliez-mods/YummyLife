@@ -56,8 +56,20 @@ void initModLoaderFinish();
 #define IMPORT_TRANS_REMOVE 4
 
 
+// category changes share the transition list, 0 is a transition
+#define IMPORT_CAT_NONE 0
+// the whole category is written from the bundle
+#define IMPORT_CAT_WHOLE 1
+// one member is added or removed
+#define IMPORT_CAT_MEMBER 2
+
+
 typedef struct ImportTransRow {
         int kind;
+
+        // IMPORT_CAT_*, for these the IDs are parent then member (0 if none),
+        // fileName is a key, and bundleText / localText list the members
+        int category;
 
         // false if the import leaves it alone
         char enabled;
@@ -175,6 +187,16 @@ class ImportFileInfo {
         // ones removed
         char mHasTransitions;
 
+        // same for categories and memberships
+        char mHasCategories;
+
+        // from the bundle, parent ID and block text
+        SimpleVector<int> mCategoryParents;
+        SimpleVector<char*> mCategoryData;
+
+        // keys of category rows the user turned off
+        SimpleVector<char*> mCategoryOff;
+
         // from the bundle, name without .txt and file text
         SimpleVector<char*> mTransNames;
         SimpleVector<char*> mTransData;
@@ -224,6 +246,7 @@ void importToggleTransRow( int inIndex, int inRow );
 // from the last import
 int importGetNumTransWritten();
 int importGetNumTransRemoved();
+int importGetNumCategoriesWritten();
 
 
 int importGetNumReportLines();

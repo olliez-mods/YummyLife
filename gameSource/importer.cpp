@@ -1,5 +1,7 @@
+#include <map>
 #include <set>
 #include <string>
+#include <vector>
 #include <time.h>
 
 #include "minorGems/util/SimpleVector.h"
@@ -1481,6 +1483,7 @@ ImportFileInfo::ImportFileInfo( const char *inDirName,
           mNumAnimations( 0 ) {
 
     mHasTransitions = false;
+    mHasCategories = false;
     }
 
 
@@ -1523,6 +1526,8 @@ ImportFileInfo::~ImportFileInfo() {
     mTransNames.deallocateStringElements();
     mTransData.deallocateStringElements();
     mKeptRemovals.deallocateStringElements();
+    mCategoryData.deallocateStringElements();
+    mCategoryOff.deallocateStringElements();
 
     for( int i=0; i<mTransRows.size(); i++ ) {
         freeTransRow( mTransRows.getElement( i ) );
@@ -1571,6 +1576,9 @@ static void readMetaBlock( ImportFileInfo *inInfo,
             }
         else if( strstr( lines[i], "transitions=1" ) == lines[i] ) {
             inInfo->mHasTransitions = true;
+            }
+        else if( strstr( lines[i], "categories=1" ) == lines[i] ) {
+            inInfo->mHasCategories = true;
             }
         else if( strstr( lines[i], "description=" ) == lines[i] ) {
             inInfo->mDescription = stringDuplicate( &( lines[i][12] ) );
@@ -1700,6 +1708,10 @@ static char isObjectIdenticalToLocal( int inID, unsigned char *inData,
             char **parts = split( &( line[7] ), ",", &numParts );
 
             for( int j=0; j<numParts; j++ ) {
+                if( strstr( parts[j], "-1:" ) == parts[j] ) {
+                    // re-printing an empty slot would lose its volume
+                    continue;
+                    }
                 char *newPart = remapSounds( parts[j] );
                 delete [] parts[j];
                 parts[j] = newPart;
@@ -1882,6 +1894,22 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
             else if( strstr( header, "anim " ) == header ) {
                 inInfo->mNumAnimations++;
                 }
+            else if( strstr( header, "category " ) == header ) {
+                int parent = 0;
+                sscanf( header, "category %d", &parent );
+
+                char *categoryText = new char[ length + 1 ];
+                memcpy( categoryText, data, length );
+                categoryText[ length ] = '\0';
+
+                if( parent > 0 ) {
+                    inInfo->mCategoryParents.push_back( parent );
+                    inInfo->mCategoryData.push_back( categoryText );
+                    }
+                else {
+                    delete [] categoryText;
+                    }
+                }
             }
 
         // second pass, now that the sprite and sound maps are complete
@@ -2012,11 +2040,11 @@ int importScanFolders() {
 
 #define IMPORT_BACKUP_DIR "importBackups"
 
-#define NUM_IMPORT_DATA_DIRS 6
+#define NUM_IMPORT_DATA_DIRS 7
 
 static const char *importDataDirs[NUM_IMPORT_DATA_DIRS] =
     { "objects", "animations", "sprites", "sounds", "soundsRaw",
-      "transitions" };
+      "transitions", "categories" };
 
 // file names in each data dir, from before the import started
 static std::set<std::string> importBeforeNames[NUM_IMPORT_DATA_DIRS];
@@ -2718,11 +2746,747 @@ static int findString( SimpleVector<char*> *inList, const char *inString ) {
 
 
 
+// ---- categories
+
+#define CATEGORY_PLAIN 0
+#define CATEGORY_PATTERN 1
+#define CATEGORY_PROB_SET 2
+
+
+typedef struct CategoryDef {
+        int type;
+        std::vector<int> ids;
+        std::vector<float> weights;
+
+        // only filled in for a bundle's copy
+        std::vector<std::string> names;
+    } CategoryDef;
+
+
+
+static CategoryDef readBundleCategory( const char *inText ) {
+    CategoryDef def;
+    def.type = CATEGORY_PLAIN;
+
+    int numLines = 0;
+    char **lines = split( inText, "\n", &numLines );
+
+    for( int i=0; i<numLines; i++ ) {
+        int id = 0;
+        float weight = 0;
+        int length = 0;
+
+        if( strcmp( lines[i], "type=pattern" ) == 0 ) {
+            def.type = CATEGORY_PATTERN;
+            }
+        else if( strcmp( lines[i], "type=probSet" ) == 0 ) {
+            def.type = CATEGORY_PROB_SET;
+            }
+        else if( sscanf( lines[i], "%d %f%n", &id, &weight, &length ) == 2 &&
+                 id > 0 ) {
+            const char *name = &( lines[i][ length ] );
+
+            if( name[0] == ' ' ) {
+                name++;
+                }
+            def.ids.push_back( id );
+            def.weights.push_back( weight );
+            def.names.push_back( name );
+            }
+        delete [] lines[i];
+        }
+    delete [] lines;
+
+    return def;
+    }
+
+
+
+// read from disk, since the bank doesn't see earlier imports until restart
+// false if there is no such category, or it is empty
+static char readLocalCategory( int inParentID, CategoryDef *outDef ) {
+    outDef->type = CATEGORY_PLAIN;
+    outDef->ids.clear();
+    outDef->weights.clear();
+    outDef->names.clear();
+
+    File dir( NULL, "categories" );
+
+    char *fileName = autoSprintf( "%d.txt", inParentID );
+    File *file = dir.getChildFile( fileName );
+    delete [] fileName;
+
+    char *text = NULL;
+
+    if( file->exists() ) {
+        text = file->readFileContents();
+        }
+    delete file;
+
+    if( text == NULL ) {
+        return false;
+        }
+    stripCarriageReturns( text );
+
+    int numLines = 0;
+    char **lines = split( text, "\n", &numLines );
+    delete [] text;
+
+    char inList = false;
+
+    for( int i=0; i<numLines; i++ ) {
+        int id = 0;
+        float weight = 0;
+
+        if( strstr( lines[i], "numObjects=" ) == lines[i] ) {
+            inList = true;
+            }
+        else if( ! inList ) {
+            if( strstr( lines[i], "pattern" ) != NULL ) {
+                outDef->type = CATEGORY_PATTERN;
+                }
+            else if( strstr( lines[i], "probSet" ) != NULL ) {
+                outDef->type = CATEGORY_PROB_SET;
+                }
+            }
+        else if( sscanf( lines[i], "%d %f", &id, &weight ) >= 1 && id > 0 ) {
+            outDef->ids.push_back( id );
+            outDef->weights.push_back( weight );
+            }
+        delete [] lines[i];
+        }
+    delete [] lines;
+
+    return outDef->ids.size() > 0;
+    }
+
+
+
+static char categoryHas( const CategoryDef &inDef, int inID ) {
+    for( size_t i=0; i<inDef.ids.size(); i++ ) {
+        if( inDef.ids[i] == inID ) {
+            return true;
+            }
+        }
+    return false;
+    }
+
+
+
+// a member that isn't in the bundle only counts if ours has the same name
+static int resolveMember( ImportFileInfo *inInfo, int inID,
+                          const std::string &inName, char inFinal ) {
+    if( inInfo->mObjectIDs.getElementIndex( inID ) != -1 ) {
+        return resolveBundleID( inInfo, inID, inFinal );
+        }
+    ObjectRecord *o = getObject( inID, true );
+
+    if( o != NULL && o->description != NULL && inName == o->description ) {
+        return inID;
+        }
+    return TRANS_ID_UNRESOLVED;
+    }
+
+
+
+static std::string getLocalObjectName( int inID ) {
+    ObjectRecord *o = getObject( inID, true );
+
+    if( o != NULL && o->description != NULL ) {
+        return o->description;
+        }
+    char *number = autoSprintf( "%d", inID );
+    std::string name = number;
+    delete [] number;
+
+    return name;
+    }
+
+
+
+static std::string shortName( std::string inName ) {
+    if( inName.size() > 22 ) {
+        inName = inName.substr( 0, 20 ) + "..";
+        }
+    return inName;
+    }
+
+
+
+// one member per line
+static std::string listMembers( const CategoryDef &inDef ) {
+    std::string list;
+
+    for( size_t i=0; i<inDef.ids.size(); i++ ) {
+        std::string name = ( i < inDef.names.size() ?
+                             inDef.names[i] :
+                             getLocalObjectName( inDef.ids[i] ) );
+
+        if( inDef.type == CATEGORY_PROB_SET ) {
+            char *weight = autoSprintf( "  %.2f", inDef.weights[i] );
+            name += weight;
+            delete [] weight;
+            }
+        list += name + "\n";
+        }
+    return list;
+    }
+
+
+
+static void addCategoryRow( ImportFileInfo *inInfo, int inCategory,
+                            int inKind, const std::string &inKey,
+                            const std::string &inText,
+                            int inBundleParent, int inBundleMember,
+                            int inLocalParent, int inLocalMember,
+                            const char *inBundleList,
+                            const char *inLocalList ) {
+    ImportTransRow row;
+    row.kind = inKind;
+    row.category = inCategory;
+    row.bundleIndex = -1;
+    row.outsideBundle = false;
+    row.hasBundle = ( inBundleParent > 0 );
+    row.hasLocal = ( inLocalParent > 0 );
+
+    for( int k=0; k<4; k++ ) {
+        row.bundleIDs[k] = 0;
+        row.localIDs[k] = 0;
+        row.changed[k] = false;
+        }
+    row.bundleIDs[0] = inBundleParent;
+    row.bundleIDs[1] = inBundleMember;
+    row.localIDs[0] = inLocalParent;
+    row.localIDs[1] = inLocalMember;
+
+    if( inKind == IMPORT_TRANS_REMOVE ) {
+        row.outsideBundle =
+            ( inInfo->mObjectIDs.getElementIndex( inLocalMember ) == -1 );
+        }
+
+    row.enabled =
+        ( inKind != IMPORT_TRANS_IDENTICAL &&
+          inKind != IMPORT_TRANS_UNRESOLVED &&
+          findString( &( inInfo->mCategoryOff ), inKey.c_str() ) == -1 );
+
+    row.fileName = stringDuplicate( inKey.c_str() );
+    row.text = stringDuplicate( inText.c_str() );
+
+    row.bundleText = NULL;
+    row.localText = NULL;
+
+    if( inBundleList != NULL ) {
+        row.bundleText = stringDuplicate( inBundleList );
+        }
+    if( inLocalList != NULL ) {
+        row.localText = stringDuplicate( inLocalList );
+        }
+    inInfo->mTransRows.push_back( row );
+    }
+
+
+
+static std::string makeKey( const char *inFormat, int inA, int inB ) {
+    char *key = autoSprintf( inFormat, inA, inB );
+    std::string result = key;
+    delete [] key;
+    return result;
+    }
+
+
+
+// exported objects that replace one of ours
+static std::set<int> getReplacedIDs( ImportFileInfo *inInfo ) {
+    std::set<int> replaced;
+
+    for( int i=0; i<inInfo->mObjectIDs.size(); i++ ) {
+        if( inInfo->mObjectActions.getElementDirect( i ) ==
+            IMPORT_ACTION_REPLACE &&
+            inInfo->mObjectStates.getElementDirect( i ) != IMPORT_STATE_NEW &&
+            // a needed object's wiring isn't all in the bundle
+            inInfo->mObjectFlags.getElementDirect( i ) != IMPORT_FLAG_REF ) {
+
+            replaced.insert( inInfo->mObjectIDs.getElementDirect( i ) );
+            }
+        }
+    return replaced;
+    }
+
+
+
+static void updateCategoryRows( ImportFileInfo *inInfo ) {
+    if( ! inInfo->mHasCategories ) {
+        return;
+        }
+
+    std::set<int> replaced = getReplacedIDs( inInfo );
+
+    // local parents the bundle lists, and the local members it gives them
+    std::map<int, std::set<int> > listed;
+
+    // local parents rewritten as a whole
+    std::set<int> rewritten;
+
+    // "parent:member" pairs that already have a removal row
+    std::set<std::string> removing;
+
+    for( int c=0; c<inInfo->mCategoryParents.size(); c++ ) {
+        int bundleParent = inInfo->mCategoryParents.getElementDirect( c );
+
+        CategoryDef def =
+            readBundleCategory( inInfo->mCategoryData.getElementDirect( c ) );
+
+        int index = inInfo->mObjectIDs.getElementIndex( bundleParent );
+
+        std::string parentName = "missing object";
+        char rebuild = false;
+
+        if( index != -1 ) {
+            parentName = inInfo->mObjectNames.getElementDirect( index );
+            rebuild = ( replaced.count( bundleParent ) > 0 );
+            }
+        std::string shortParent = shortName( parentName );
+
+        std::string bundleList = listMembers( def );
+        std::string defKey = makeKey( "%d:def%d", bundleParent, 0 );
+
+        int parent = resolveBundleID( inInfo, bundleParent, false );
+
+        if( parent == TRANS_ID_UNRESOLVED ) {
+            addCategoryRow( inInfo, IMPORT_CAT_WHOLE, IMPORT_TRANS_UNRESOLVED,
+                            defKey, "category " + shortParent + "  (no parent)",
+                            bundleParent, 0, 0, 0, bundleList.c_str(), NULL );
+            continue;
+            }
+
+        std::vector<int> mapped;
+        int numMissing = 0;
+        char anyExportedMember = false;
+
+        for( size_t m=0; m<def.ids.size(); m++ ) {
+            int id = resolveMember( inInfo, def.ids[m], def.names[m], false );
+            mapped.push_back( id );
+
+            if( id == TRANS_ID_UNRESOLVED ) {
+                numMissing++;
+                }
+            else if( id > 0 ) {
+                listed[ parent ].insert( id );
+                }
+            int memberIndex = inInfo->mObjectIDs.getElementIndex( def.ids[m] );
+
+            if( memberIndex != -1 &&
+                inInfo->mObjectFlags.getElementDirect( memberIndex ) !=
+                IMPORT_FLAG_REF ) {
+                anyExportedMember = true;
+                }
+            }
+        if( parent > 0 ) {
+            // listed, even if none of its members resolve
+            listed[ parent ];
+            }
+
+        CategoryDef local;
+        char haveLocal = ( parent > 0 && readLocalCategory( parent, &local ) );
+
+        std::string localList;
+
+        if( haveLocal ) {
+            localList = listMembers( local );
+            }
+
+        // patterns and probability sets only make sense complete
+        char complete = ( def.type != CATEGORY_PLAIN );
+
+        if( ! haveLocal ||
+            complete || local.type != CATEGORY_PLAIN ) {
+
+            int kind = haveLocal ? IMPORT_TRANS_DIFFERS : IMPORT_TRANS_NEW;
+
+            if( haveLocal ) {
+                char same = ( local.type == def.type &&
+                              local.ids.size() == def.ids.size() );
+
+                for( size_t m=0; same && m<def.ids.size(); m++ ) {
+                    float diff = local.weights[m] - def.weights[m];
+
+                    same = ( mapped[m] == local.ids[m] &&
+                             diff < 0.00001 && diff > -0.00001 );
+                    }
+                if( same ) {
+                    kind = IMPORT_TRANS_IDENTICAL;
+                    }
+                else if( ! rebuild && ! anyExportedMember ) {
+                    // only needed by transitions, keep ours
+                    continue;
+                    }
+                }
+
+            if( kind != IMPORT_TRANS_IDENTICAL &&
+                ( numMissing == (int)def.ids.size() ||
+                  ( complete && numMissing > 0 ) ) ) {
+                kind = IMPORT_TRANS_UNRESOLVED;
+                }
+
+            std::string text =
+                std::string( haveLocal ? "rewrite category " :
+                                         "new category " ) + shortParent;
+
+            char *count = autoSprintf( "  (%d members", (int)def.ids.size() );
+            text += count;
+            delete [] count;
+
+            if( numMissing > 0 ) {
+                char *missing = autoSprintf( ", %d missing", numMissing );
+                text += missing;
+                delete [] missing;
+                }
+            text += ")";
+
+            addCategoryRow( inInfo, IMPORT_CAT_WHOLE, kind, defKey, text,
+                            bundleParent, 0, haveLocal ? parent : 0, 0,
+                            bundleList.c_str(),
+                            haveLocal ? localList.c_str() : NULL );
+
+            if( haveLocal && kind == IMPORT_TRANS_DIFFERS &&
+                findString( &( inInfo->mCategoryOff ),
+                            defKey.c_str() ) == -1 ) {
+                rewritten.insert( parent );
+                }
+            continue;
+            }
+
+        // plain category that we already have, change single members
+        std::set<int> done;
+
+        for( size_t m=0; m<def.ids.size(); m++ ) {
+            int memberIndex = inInfo->mObjectIDs.getElementIndex( def.ids[m] );
+
+            char memberExported =
+                ( memberIndex != -1 &&
+                  inInfo->mObjectFlags.getElementDirect( memberIndex ) !=
+                  IMPORT_FLAG_REF );
+
+            // if we only have the category by reference, just the
+            // exported objects join it
+            if( ! rebuild && ! memberExported ) {
+                continue;
+                }
+            if( mapped[m] > 0 && ! done.insert( mapped[m] ).second ) {
+                continue;
+                }
+
+            int kind = IMPORT_TRANS_NEW;
+            const char *verb = "+ ";
+
+            if( mapped[m] == TRANS_ID_UNRESOLVED ) {
+                kind = IMPORT_TRANS_UNRESOLVED;
+                }
+            else if( mapped[m] > 0 && categoryHas( local, mapped[m] ) ) {
+                if( ! memberExported ) {
+                    continue;
+                    }
+                kind = IMPORT_TRANS_IDENTICAL;
+                verb = "= ";
+                }
+
+            addCategoryRow( inInfo, IMPORT_CAT_MEMBER, kind,
+                            makeKey( "%d:add%d", bundleParent, def.ids[m] ),
+                            verb + shortName( def.names[m] ) + "  in " +
+                            shortParent,
+                            bundleParent, def.ids[m], parent, 0,
+                            bundleList.c_str(), localList.c_str() );
+            }
+
+        if( rebuild ) {
+            for( size_t m=0; m<local.ids.size(); m++ ) {
+                int id = local.ids[m];
+
+                if( listed[ parent ].count( id ) > 0 ) {
+                    continue;
+                    }
+                std::string pair = makeKey( "%d:%d", parent, id );
+                removing.insert( pair );
+
+                addCategoryRow( inInfo, IMPORT_CAT_MEMBER, IMPORT_TRANS_REMOVE,
+                                "rm" + pair,
+                                "- " + shortName( getLocalObjectName( id ) ) +
+                                "  in " + shortParent,
+                                bundleParent, 0, parent, id,
+                                bundleList.c_str(), localList.c_str() );
+                }
+            }
+        }
+
+    if( replaced.size() == 0 ) {
+        return;
+        }
+
+    // memberships of replaced objects that the bundle doesn't have
+    std::set<std::string> files;
+    listDirNames( "categories", &files );
+
+    for( std::set<std::string>::iterator it = files.begin();
+         it != files.end(); it++ ) {
+
+        int parent = 0;
+        int length = 0;
+
+        if( sscanf( it->c_str(), "%d.txt%n", &parent, &length ) != 1 ||
+            length != (int)it->size() || rewritten.count( parent ) > 0 ) {
+            continue;
+            }
+
+        CategoryDef local;
+
+        if( ! readLocalCategory( parent, &local ) ) {
+            continue;
+            }
+
+        char parentReplaced = ( replaced.count( parent ) > 0 );
+        char parentListed = ( listed.count( parent ) > 0 );
+
+        std::string localList = listMembers( local );
+
+        for( size_t m=0; m<local.ids.size(); m++ ) {
+            int id = local.ids[m];
+
+            // a replaced object that left this category, or a replaced
+            // parent whose category is gone
+            if( ! ( replaced.count( id ) > 0 &&
+                    ! ( parentListed && listed[ parent ].count( id ) > 0 ) ) &&
+                ! ( parentReplaced && ! parentListed ) ) {
+                continue;
+                }
+
+            std::string pair = makeKey( "%d:%d", parent, id );
+
+            if( ! removing.insert( pair ).second ) {
+                continue;
+                }
+
+            addCategoryRow( inInfo, IMPORT_CAT_MEMBER, IMPORT_TRANS_REMOVE,
+                            "rm" + pair,
+                            "- " + shortName( getLocalObjectName( id ) ) +
+                            "  in " +
+                            shortName( getLocalObjectName( parent ) ),
+                            0, 0, parent, id, NULL, localList.c_str() );
+            }
+        }
+    }
+
+
+
+static int importNumCategoriesWritten = 0;
+
+
+static void writeLocalCategory( int inParentID, const CategoryDef &inDef ) {
+    File dir( NULL, "categories" );
+    makeDirIfNeeded( &dir );
+
+    char *fileName = autoSprintf( "%d.txt", inParentID );
+
+    backupOneFile( "categories", fileName );
+
+    File *file = dir.getChildFile( fileName );
+    delete [] fileName;
+
+    if( inDef.ids.size() == 0 ) {
+        file->remove();
+        delete file;
+        return;
+        }
+
+    char *header = autoSprintf( "parentID=%d\n", inParentID );
+    std::string text = header;
+    delete [] header;
+
+    if( inDef.type == CATEGORY_PATTERN ) {
+        text += "pattern\n";
+        }
+    else if( inDef.type == CATEGORY_PROB_SET ) {
+        text += "probSet\n";
+        }
+
+    char *count = autoSprintf( "numObjects=%d", (int)inDef.ids.size() );
+    text += count;
+    delete [] count;
+
+    for( size_t i=0; i<inDef.ids.size(); i++ ) {
+        char *line;
+
+        if( inDef.type == CATEGORY_PROB_SET ) {
+            line = autoSprintf( "\n%d %f", inDef.ids[i], inDef.weights[i] );
+            }
+        else {
+            line = autoSprintf( "\n%d", inDef.ids[i] );
+            }
+        text += line;
+        delete [] line;
+        }
+
+    file->writeToFile( text.c_str() );
+    delete file;
+    }
+
+
+
+static void normalizeWeights( CategoryDef *ioDef ) {
+    float sum = 0;
+
+    for( size_t i=0; i<ioDef->weights.size(); i++ ) {
+        sum += ioDef->weights[i];
+        }
+    for( size_t i=0; i<ioDef->weights.size(); i++ ) {
+        if( sum > 0 ) {
+            ioDef->weights[i] /= sum;
+            }
+        else {
+            ioDef->weights[i] = 1.0f / ioDef->weights.size();
+            }
+        }
+    }
+
+
+
+// uses the rows from before the import, and the IDs it actually wrote
+static void applyCategories( ImportFileInfo *inInfo ) {
+    std::map<int, CategoryDef> changed;
+
+    for( int i=0; i<inInfo->mTransRows.size(); i++ ) {
+        ImportTransRow *row = inInfo->mTransRows.getElement( i );
+
+        if( row->category == IMPORT_CAT_NONE ) {
+            continue;
+            }
+        if( ! row->enabled ) {
+            if( row->kind != IMPORT_TRANS_IDENTICAL ) {
+                importReportLines.push_back(
+                    autoSprintf( "CATEGORY SKIP  %s", row->text ) );
+                }
+            continue;
+            }
+
+        int parent = row->localIDs[0];
+
+        if( row->kind != IMPORT_TRANS_REMOVE ) {
+            parent = resolveBundleID( inInfo, row->bundleIDs[0], true );
+            }
+        if( parent <= 0 ) {
+            importReportLines.push_back(
+                autoSprintf( "CATEGORY SKIP  %s  missing parent", row->text ) );
+            continue;
+            }
+
+        CategoryDef def;
+
+        if( changed.count( parent ) > 0 ) {
+            def = changed[ parent ];
+            }
+        else {
+            readLocalCategory( parent, &def );
+            }
+
+        int blockIndex =
+            inInfo->mCategoryParents.getElementIndex( row->bundleIDs[0] );
+
+        if( row->category == IMPORT_CAT_WHOLE ) {
+            if( blockIndex == -1 ) {
+                continue;
+                }
+            CategoryDef bundle = readBundleCategory(
+                inInfo->mCategoryData.getElementDirect( blockIndex ) );
+
+            def.type = bundle.type;
+            def.ids.clear();
+            def.weights.clear();
+
+            for( size_t m=0; m<bundle.ids.size(); m++ ) {
+                int id = resolveMember( inInfo, bundle.ids[m],
+                                        bundle.names[m], true );
+                if( id > 0 ) {
+                    def.ids.push_back( id );
+                    def.weights.push_back( bundle.weights[m] );
+                    }
+                }
+            if( def.type == CATEGORY_PROB_SET &&
+                def.ids.size() != bundle.ids.size() ) {
+                normalizeWeights( &def );
+                }
+            }
+        else if( row->kind == IMPORT_TRANS_REMOVE ) {
+            for( size_t m=0; m<def.ids.size(); ) {
+                if( def.ids[m] == row->localIDs[1] ) {
+                    def.ids.erase( def.ids.begin() + m );
+                    def.weights.erase( def.weights.begin() + m );
+                    }
+                else {
+                    m++;
+                    }
+                }
+            if( def.type == CATEGORY_PROB_SET ) {
+                normalizeWeights( &def );
+                }
+            }
+        else {
+            int id = TRANS_ID_UNRESOLVED;
+
+            if( blockIndex != -1 ) {
+                CategoryDef bundle = readBundleCategory(
+                    inInfo->mCategoryData.getElementDirect( blockIndex ) );
+
+                for( size_t m=0; m<bundle.ids.size(); m++ ) {
+                    if( bundle.ids[m] == row->bundleIDs[1] ) {
+                        id = resolveMember( inInfo, bundle.ids[m],
+                                            bundle.names[m], true );
+                        break;
+                        }
+                    }
+                }
+            if( id <= 0 || categoryHas( def, id ) ) {
+                continue;
+                }
+            def.ids.push_back( id );
+            def.weights.push_back( 0 );
+            }
+
+        changed[ parent ] = def;
+
+        importReportLines.push_back(
+            autoSprintf( "CATEGORY %d  %s", parent, row->text ) );
+        }
+
+    for( std::map<int, CategoryDef>::iterator it = changed.begin();
+         it != changed.end(); it++ ) {
+        writeLocalCategory( it->first, it->second );
+        importNumCategoriesWritten++;
+        }
+
+    if( changed.size() > 0 ) {
+        File dir( NULL, "categories" );
+        File *cache = dir.getChildFile( "cache.fcz" );
+        cache->remove();
+        delete cache;
+        }
+    }
+
+
+
+int importGetNumCategoriesWritten() {
+    return importNumCategoriesWritten;
+    }
+
+
+
+// ---- transition rows
+
 static void updateTransRows( ImportFileInfo *inInfo ) {
     for( int i=0; i<inInfo->mTransRows.size(); i++ ) {
         freeTransRow( inInfo->mTransRows.getElement( i ) );
         }
     inInfo->mTransRows.deleteAll();
+
+    updateCategoryRows( inInfo );
 
     // local names the bundle speaks for
     std::set<std::string> covered;
@@ -2771,6 +3535,7 @@ static void updateTransRows( ImportFileInfo *inInfo ) {
             }
 
         ImportTransRow row;
+        row.category = IMPORT_CAT_NONE;
         row.bundleIndex = i;
         row.outsideBundle = false;
         row.hasBundle = true;
@@ -2853,18 +3618,7 @@ static void updateTransRows( ImportFileInfo *inInfo ) {
         }
 
     // objects being replaced get their transitions rebuilt
-    std::set<int> replaced;
-
-    for( int i=0; i<inInfo->mObjectIDs.size(); i++ ) {
-        if( inInfo->mObjectActions.getElementDirect( i ) ==
-            IMPORT_ACTION_REPLACE &&
-            inInfo->mObjectStates.getElementDirect( i ) != IMPORT_STATE_NEW &&
-            // a needed object's transitions aren't all in the bundle
-            inInfo->mObjectFlags.getElementDirect( i ) != IMPORT_FLAG_REF ) {
-
-            replaced.insert( inInfo->mObjectIDs.getElementDirect( i ) );
-            }
-        }
+    std::set<int> replaced = getReplacedIDs( inInfo );
 
     if( replaced.size() == 0 ) {
         return;
@@ -2920,14 +3674,15 @@ static void updateTransRows( ImportFileInfo *inInfo ) {
                 }
             }
 
-        if( usesCategory ) {
-            // bundles can't carry these yet, so they are never removed
+        if( usesCategory && ! inInfo->mHasCategories ) {
+            // older bundles don't carry these, so they are never removed
             delete [] local;
             continue;
             }
 
         ImportTransRow row;
         row.kind = IMPORT_TRANS_REMOVE;
+        row.category = IMPORT_CAT_NONE;
         row.bundleIndex = -1;
         row.hasBundle = false;
         row.hasLocal = true;
@@ -2970,7 +3725,22 @@ void importToggleTransRow( int inIndex, int inRow ) {
 
     ImportTransRow *row = info->mTransRows.getElement( inRow );
 
-    if( row->kind == IMPORT_TRANS_REMOVE ) {
+    if( row->category != IMPORT_CAT_NONE ) {
+        if( row->kind == IMPORT_TRANS_IDENTICAL ||
+            row->kind == IMPORT_TRANS_UNRESOLVED ) {
+            return;
+            }
+        int off = findString( &( info->mCategoryOff ), row->fileName );
+
+        if( off == -1 ) {
+            info->mCategoryOff.push_back( stringDuplicate( row->fileName ) );
+            }
+        else {
+            delete [] info->mCategoryOff.getElementDirect( off );
+            info->mCategoryOff.deleteElement( off );
+            }
+        }
+    else if( row->kind == IMPORT_TRANS_REMOVE ) {
         int kept = findString( &( info->mKeptRemovals ), row->fileName );
 
         if( kept == -1 ) {
@@ -3005,7 +3775,8 @@ static void applyTransitions( ImportFileInfo *inInfo ) {
     for( int i=0; i<inInfo->mTransRows.size(); i++ ) {
         ImportTransRow *row = inInfo->mTransRows.getElement( i );
 
-        if( row->kind != IMPORT_TRANS_REMOVE || ! row->enabled ) {
+        if( row->category != IMPORT_CAT_NONE ||
+            row->kind != IMPORT_TRANS_REMOVE || ! row->enabled ) {
             continue;
             }
         char *fileName = autoSprintf( "%s.txt", row->fileName );
@@ -3149,6 +3920,7 @@ void importStartFile( int inIndex, char inReplace ) {
     importCurrentInfo = info;
     importNumTransWritten = 0;
     importNumTransRemoved = 0;
+    importNumCategoriesWritten = 0;
     updateTransRows( info );
 
     setSingleLoadFile( info );
@@ -3165,6 +3937,9 @@ float importStepFile() {
 
 
 void importFinishFile() {
+    if( importCurrentInfo != NULL ) {
+        applyCategories( importCurrentInfo );
+        }
     applyTransitions( importCurrentInfo );
     importCurrentInfo = NULL;
 

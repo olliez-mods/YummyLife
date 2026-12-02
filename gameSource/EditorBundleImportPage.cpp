@@ -710,11 +710,12 @@ void EditorBundleImportPage::step() {
 
             char *message = autoSprintf(
                 "Imported %s: %d added, %d replaced, %d skipped, "
-                "%d trans. written, %d removed.  importBackups/%s%s",
+                "%d trans. written, %d removed, %d categories.  "
+                "importBackups/%s%s",
                 name != NULL ? name : "",
                 numAdded, numReplaced, numSkipped,
                 importGetNumTransWritten(), importGetNumTransRemoved(),
-                backupName,
+                importGetNumCategoriesWritten(), backupName,
                 moved ? "" : "  (file could not be moved)" );
             setMessage( message );
             delete [] message;
@@ -1021,6 +1022,133 @@ static char *describeSetting( int inIndex, double inValue ) {
 
 
 
+// one object picture in a frame, with the bundle's copy if that's what
+// will be there
+static void drawCategoryCell( ImportFileInfo *inInfo, int inID,
+                              char inFromBundle, double inLeft, double inY ) {
+    doublePair center = { inLeft + CELL_WIDE / 2, inY };
+
+    setDrawColor( 0.5, 0.5, 0.5, 1 );
+    drawRect( inLeft, inY - CELL_HIGH / 2,
+              inLeft + CELL_WIDE, inY + CELL_HIGH / 2 );
+    setDrawColor( 1, 1, 1, 1 );
+
+    int index = -1;
+
+    if( inFromBundle ) {
+        index = inInfo->mObjectIDs.getElementIndex( inID );
+        }
+    if( index != -1 &&
+        inInfo->mObjectActions.getElementDirect( index ) !=
+        IMPORT_ACTION_SKIP ) {
+        drawImportPreviewObject( inInfo, index, center,
+                                 CELL_WIDE - 10, CELL_HIGH - 10 );
+        }
+    else {
+        drawLocalPreviewObject( inID, center,
+                                CELL_WIDE - 10, CELL_HIGH - 10 );
+        }
+    setDrawColor( 1, 1, 1, 1 );
+    }
+
+
+
+// a member list, one name per line, cut to fit its column
+static void drawMemberList( const char *inLabel, const char *inList,
+                            double inX, double inY ) {
+    drawSmall( inLabel, inX, inY );
+    inY -= 18;
+
+    int numLines = 0;
+    char **lines = split( inList, "\n", &numLines );
+
+    int fit = (int)( ( inY - TRANS_BOTTOM ) / 15 );
+    int total = numLines - 1;
+
+    for( int i=0; i<total; i++ ) {
+        if( i >= fit - 1 && total > fit ) {
+            char *more = autoSprintf( "+ %d more", total - i );
+            drawSmall( more, inX, inY );
+            delete [] more;
+            break;
+            }
+        if( strlen( lines[i] ) > 20 ) {
+            strcpy( &( lines[i][18] ), ".." );
+            }
+        drawSmall( lines[i], inX, inY );
+        inY -= 15;
+        }
+
+    for( int i=0; i<numLines; i++ ) {
+        delete [] lines[i];
+        }
+    delete [] lines;
+    }
+
+
+
+static void drawCategoryPreview( ImportFileInfo *inInfo,
+                                 ImportTransRow *inRow ) {
+    char removal = ( inRow->kind == IMPORT_TRANS_REMOVE );
+
+    const char *label = "category change";
+
+    if( removal ) {
+        label = inRow->enabled ? "will be taken OUT of the category" :
+                                 "stays in the category";
+        }
+    else if( inRow->kind == IMPORT_TRANS_IDENTICAL ) {
+        label = "same as yours";
+        }
+    else if( inRow->kind == IMPORT_TRANS_UNRESOLVED ) {
+        label = "can't apply, objects are missing";
+        }
+    else if( inRow->category == IMPORT_CAT_MEMBER ) {
+        label = inRow->enabled ? "will join the category" : "won't be added";
+        }
+    else if( inRow->kind == IMPORT_TRANS_NEW ) {
+        label = inRow->enabled ? "category you don't have yet" :
+                                 "won't be added";
+        }
+    else {
+        label = inRow->enabled ? "your list will be rewritten" :
+                                 "your list is kept";
+        }
+
+    double y = PREVIEW_TOP - 8;
+    drawSmall( label, LIST_LEFT, y );
+    y -= 8 + CELL_HIGH / 2;
+
+    // the member, if this is about one, then the category's own object
+    int member = removal ? inRow->localIDs[1] : inRow->bundleIDs[1];
+    int parent = removal ? inRow->localIDs[0] : inRow->bundleIDs[0];
+
+    double left = LIST_LEFT;
+
+    if( member > 0 ) {
+        drawCategoryCell( inInfo, member, ! removal, left, y );
+
+        doublePair sign = { left + CELL_WIDE + 14, y };
+        smallFont->drawString( "in", sign, alignCenter );
+        left += CELL_WIDE + 28;
+        }
+    if( parent > 0 ) {
+        drawCategoryCell( inInfo, parent, ! removal, left, y );
+        }
+    y -= CELL_HIGH / 2 + 16;
+
+    y = drawWrapped( inRow->text, LIST_LEFT, y, 44, 2 ) - 6;
+
+    if( inRow->localText != NULL ) {
+        drawMemberList( "yours:", inRow->localText, LIST_LEFT, y );
+        }
+    if( inRow->bundleText != NULL ) {
+        drawMemberList( "bundle:", inRow->bundleText, LIST_LEFT + 190, y );
+        }
+    }
+
+
+
 void EditorBundleImportPage::drawTransPreview( ImportFileInfo *inInfo ) {
     mLocalCellsY = -10000;
     mBundleCellsY = -10000;
@@ -1037,6 +1165,11 @@ void EditorBundleImportPage::drawTransPreview( ImportFileInfo *inInfo ) {
     setDrawColor( 0.15, 0.15, 0.15, 1 );
     drawRect( LIST_LEFT - 4, TRANS_BOTTOM, LIST_RIGHT + 4, PREVIEW_TOP + 4 );
     setDrawColor( 1, 1, 1, 1 );
+
+    if( row->category != IMPORT_CAT_NONE ) {
+        drawCategoryPreview( inInfo, row );
+        return;
+        }
 
     char showLocal = row->hasLocal;
     char showBundle = row->hasBundle;
@@ -1409,28 +1542,44 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                        DETAIL_LEFT, y );
             }
         if( info->mTransRows.size() > 0 ) {
-            int numWrite = 0;
-            int numRemove = 0;
+            // [0] transitions, [1] categories
+            int numWrite[2] = { 0, 0 };
+            int numRemove[2] = { 0, 0 };
+            int numCategoryRows = 0;
 
             for( int i=0; i<info->mTransRows.size(); i++ ) {
                 ImportTransRow *row = info->mTransRows.getElement( i );
 
+                int c = ( row->category != IMPORT_CAT_NONE );
+                numCategoryRows += c;
+
                 if( row->enabled ) {
                     if( row->kind == IMPORT_TRANS_REMOVE ) {
-                        numRemove++;
+                        numRemove[c]++;
                         }
                     else {
-                        numWrite++;
+                        numWrite[c]++;
                         }
                     }
                 }
-            if( numRemove > 0 ) {
+            if( numRemove[0] + numRemove[1] > 0 ) {
                 setDrawColor( 1, 0.4, 0.4, 1 );
                 }
-            char *summary = autoSprintf(
-                "Transitions: %d to write, %d to REMOVE",
-                numWrite, numRemove );
-            drawSmall( summary, DETAIL_LEFT + 330, y );
+            char *summary;
+
+            if( numCategoryRows > 0 ) {
+                summary = autoSprintf(
+                    "Trans: %d write, %d REMOVE   Categories: %d change, "
+                    "%d REMOVE",
+                    numWrite[0], numRemove[0], numWrite[1], numRemove[1] );
+                drawSmall( summary, DETAIL_LEFT + 270, y );
+                }
+            else {
+                summary = autoSprintf(
+                    "Transitions: %d to write, %d to REMOVE",
+                    numWrite[0], numRemove[0] );
+                drawSmall( summary, DETAIL_LEFT + 330, y );
+                }
             delete [] summary;
             setDrawColor( 1, 1, 1, 1 );
             }
@@ -1456,8 +1605,25 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
             y -= 18;
 
             if( mShowTrans ) {
-                line = autoSprintf( "Transitions: %d   (click to toggle)",
-                                    info->mTransRows.size() );
+                int numCategoryRows = 0;
+
+                for( int i=0; i<info->mTransRows.size(); i++ ) {
+                    if( info->mTransRows.getElement( i )->category !=
+                        IMPORT_CAT_NONE ) {
+                        numCategoryRows++;
+                        }
+                    }
+                if( numCategoryRows > 0 ) {
+                    line = autoSprintf(
+                        "Category changes: %d, transitions: %d   "
+                        "(click to toggle)",
+                        numCategoryRows,
+                        info->mTransRows.size() - numCategoryRows );
+                    }
+                else {
+                    line = autoSprintf( "Transitions: %d   (click to toggle)",
+                                        info->mTransRows.size() );
+                    }
                 }
             else if( getNumNeeded( info ) > 0 ) {
                 line = autoSprintf(
@@ -1544,7 +1710,7 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
 
                 if( o == -1 ) {
                     setDrawColor( 0.55, 0.75, 1, 1 );
-                    drawSmall( "Needed by transitions, not part of the export:",
+                    drawSmall( "Needed by transitions or categories, not exported:",
                                DETAIL_LEFT,
                                mObjectRowTop - r * OBJECT_ROW_HIGH );
                     setDrawColor( 1, 1, 1, 1 );

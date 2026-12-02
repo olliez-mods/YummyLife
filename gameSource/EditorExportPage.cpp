@@ -541,17 +541,24 @@ void EditorExportPage::draw( doublePair inViewCenter,
         drawObjectList( getCurrentExportList(), mSelectionIndex );
     
         if( mCurrentHash != NULL ) {
-            doublePair hashPos = { 260, -250 };
+            // between the export list and the object picker
+            doublePair hashPos = { 120, -50 };
         
-            char *hashString = autoSprintf( "Hash: %s  Format: v%d",
-                                            mCurrentHash,
-                                            YUMMY_EXPORT_FORMAT_VERSION );
+            char *hashString = autoSprintf( "Hash: %s", mCurrentHash );
         
             setDrawColor( 1, 1, 1, 1 );
 
             smallFontFixed->drawString( hashString, hashPos, alignLeft );
         
             delete [] hashString;
+
+            char *formatString = autoSprintf( "Format: v%d",
+                                              YUMMY_EXPORT_FORMAT_VERSION );
+            hashPos.y -= 18;
+
+            smallFontFixed->drawString( formatString, hashPos, alignLeft );
+
+            delete [] formatString;
 
             SimpleVector<int> *exportList = getCurrentExportList();
             int numReplace = 0;
@@ -574,30 +581,37 @@ void EditorExportPage::draw( doublePair inViewCenter,
 
             SimpleVector<int> *refObjects = getExportReferenceObjects();
 
-            char *needString = autoSprintf( "needs: %d objects, %d trans.",
-                                            refObjects->size(),
-                                            getExportTransitionCount() );
+            char *needString = autoSprintf( "needs: %d objects",
+                                            refObjects->size() );
             hashPos.y -= 18;
 
             smallFontFixed->drawString( needString, hashPos, alignLeft );
 
             delete [] needString;
 
-            int numLeftOut = getExportCategoryTransitionsLeftOut();
+            char *transString = autoSprintf( "transitions: %d",
+                                             getExportTransitionCount() );
+            hashPos.y -= 18;
 
-            if( numLeftOut > 0 ) {
-                char *leftOutString =
-                    autoSprintf( "%d with categories skipped", numLeftOut );
+            smallFontFixed->drawString( transString, hashPos, alignLeft );
+
+            delete [] transString;
+
+            int numCategories = getExportCategoryCount();
+
+            if( numCategories > 0 ) {
+                char *categoryString =
+                    autoSprintf( "categories: %d", numCategories );
                 hashPos.y -= 18;
 
-                smallFontFixed->drawString( leftOutString, hashPos, alignLeft );
+                smallFontFixed->drawString( categoryString, hashPos, alignLeft );
 
-                delete [] leftOutString;
+                delete [] categoryString;
                 }
 
             if( refObjects->size() > 0 ) {
                 // their own section, these aren't being edited
-                doublePair refPos = { 330, 205 };
+                doublePair refPos = { 115, 205 };
 
                 setDrawColor( 0.7, 0.7, 0.7, 1 );
 
@@ -620,8 +634,8 @@ void EditorExportPage::draw( doublePair inViewCenter,
 
                     char *refLine;
 
-                    if( strlen( refName ) > 22 ) {
-                        refLine = autoSprintf( "%d  %.20s..", refID, refName );
+                    if( strlen( refName ) > 18 ) {
+                        refLine = autoSprintf( "%d  %.16s..", refID, refName );
                         }
                     else {
                         refLine = autoSprintf( "%d  %s", refID, refName );

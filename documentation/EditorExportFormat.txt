@@ -167,8 +167,24 @@ trans 30_31_LA 42#
 IDs are the exporter's, and the importer maps them.  A meta block line of
 transitions=1 says that the bundle carries all transitions that use its
 exported objects, so for objects that are replaced, local transitions that
-aren't in the bundle are removed.  Transitions involving categories are not
-exported, and never removed.
+aren't in the bundle are removed.
+
+
+YummyLife category blocks come before the transitions.  The ID is the
+category's parent object, and the data is a type line (plain, pattern, or
+probSet) followed by one "id weight name" line per member:
+
+category 1180 61#type=plain
+34 0.000000 Sharp Stone
+560 0.000000 Knife
+
+The bundle carries the categories that exported objects are in or are the
+parent of, and the ones its transitions use.  Parents are bundle objects.
+Members of exported categories, patterns and probability sets are too, while
+other members of a plain category are matched by ID and name.  A meta block
+line of categories=1 says the list is complete for the exported objects, so
+for replaced objects, local memberships that aren't in the bundle are removed.
+Without it, transitions involving categories are never removed.
 
 
 The # sign is followed by raw TXT file data for the object.  Note that newlines

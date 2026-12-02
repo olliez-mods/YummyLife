@@ -45,7 +45,8 @@ static std::vector<ExportTransFile> allTransFiles;
 
 static std::vector<std::string> exportTransNames;
 static SimpleVector<int> refObjectIDs;
-static int numCategoryTransLeftOut = 0;
+// parent IDs
+static std::set<int> exportCategoryIDs;
 static char exportExtrasDirty = true;
 
 
@@ -103,6 +104,31 @@ static void loadTransFileIndex() {
 
 
 
+// NULL for no category, or one with nothing in it
+static CategoryRecord *getUsedCategory( int inParentID ) {
+    CategoryRecord *r = getCategory( inParentID );
+
+    if( r != NULL && r->objectIDSet.size() == 0 ) {
+        return NULL;
+        }
+    return r;
+    }
+
+
+
+static void addReference( std::set<int> *inRefSet, int inID ) {
+    if( currentBundleObjectIDs.getElementIndex( inID ) != -1 ) {
+        return;
+        }
+    ObjectRecord *o = getObject( inID, true );
+
+    if( o != NULL && ! o->isUseDummy ) {
+        inRefSet->insert( inID );
+        }
+    }
+
+
+
 static void updateExportExtras() {
     if( ! exportExtrasDirty ) {
         return;
@@ -111,7 +137,7 @@ static void updateExportExtras() {
 
     refObjectIDs.deleteAll();
     exportTransNames.clear();
-    numCategoryTransLeftOut = 0;
+    exportCategoryIDs.clear();
 
     if( currentBundleObjectIDs.size() == 0 ) {
         return;
@@ -128,6 +154,22 @@ static void updateExportExtras() {
         for( size_t f=0; f<allTransFiles.size(); f++ ) {
             if( allTransFiles[f].actor == id || allTransFiles[f].target == id ) {
                 chosen.insert( (int)f );
+                }
+            }
+
+        if( getUsedCategory( id ) != NULL ) {
+            exportCategoryIDs.insert( id );
+            }
+
+        ReverseCategoryRecord *reverse = getReverseCategory( id );
+
+        if( reverse != NULL ) {
+            for( int c=0; c<reverse->categoryIDSet.size(); c++ ) {
+                int parent = reverse->categoryIDSet.getElementDirect( c );
+
+                if( getUsedCategory( parent ) != NULL ) {
+                    exportCategoryIDs.insert( parent );
+                    }
                 }
             }
 
@@ -183,31 +225,31 @@ static void updateExportExtras() {
 
         int ids[4] = { f->actor, f->target, newActor, newTarget };
 
-        char usesCategory = false;
-
-        for( int k=0; k<4; k++ ) {
-            if( ids[k] > 0 && getCategory( ids[k] ) != NULL ) {
-                usesCategory = true;
-                }
-            }
-
-        if( usesCategory ) {
-            // categories aren't exported yet
-            numCategoryTransLeftOut++;
-            continue;
-            }
-
         sortedNames.insert( f->name );
 
         for( int k=0; k<4; k++ ) {
-            if( ids[k] > 0 &&
-                currentBundleObjectIDs.getElementIndex( ids[k] ) == -1 ) {
-
-                ObjectRecord *o = getObject( ids[k], true );
-
-                if( o != NULL && ! o->isUseDummy ) {
-                    refSet.insert( ids[k] );
+            if( ids[k] > 0 ) {
+                if( getUsedCategory( ids[k] ) != NULL ) {
+                    exportCategoryIDs.insert( ids[k] );
                     }
+                addReference( &refSet, ids[k] );
+                }
+            }
+        }
+
+    for( std::set<int>::iterator it = exportCategoryIDs.begin();
+         it != exportCategoryIDs.end(); it++ ) {
+
+        addReference( &refSet, *it );
+
+        CategoryRecord *r = getCategory( *it );
+
+        // the whole list matters for these, so the members travel too
+        if( currentBundleObjectIDs.getElementIndex( *it ) != -1 ||
+            r->isPattern || r->isProbabilitySet ) {
+
+            for( int m=0; m<r->objectIDSet.size(); m++ ) {
+                addReference( &refSet, r->objectIDSet.getElementDirect( m ) );
                 }
             }
         }
@@ -238,9 +280,9 @@ int getExportTransitionCount() {
 
 
 
-int getExportCategoryTransitionsLeftOut() {
+int getExportCategoryCount() {
     updateExportExtras();
-    return numCategoryTransLeftOut;
+    return (int)exportCategoryIDs.size();
     }
 
 
@@ -517,6 +559,43 @@ static char *makeSingleLine( const char *inText ) {
 
 
 
+// members are listed with names, so ones not in the bundle can be matched
+static void writeCategoryToFile( FILE *inFILE, CategoryRecord *inRecord ) {
+    const char *type = "plain";
+
+    if( inRecord->isPattern ) {
+        type = "pattern";
+        }
+    else if( inRecord->isProbabilitySet ) {
+        type = "probSet";
+        }
+
+    std::string body = std::string( "type=" ) + type + "\n";
+
+    for( int i=0; i<inRecord->objectIDSet.size(); i++ ) {
+        int id = inRecord->objectIDSet.getElementDirect( i );
+
+        ObjectRecord *o = getObject( id, true );
+
+        const char *name = "";
+
+        if( o != NULL && o->description != NULL ) {
+            name = o->description;
+            }
+
+        char *line = autoSprintf( "%d %f %s\n", id,
+                                  inRecord->objectWeights.getElementDirect( i ),
+                                  name );
+        body += line;
+        delete [] line;
+        }
+
+    fprintf( inFILE, "category %d %d#%s", inRecord->parentID,
+             (int)body.size(), body.c_str() );
+    }
+
+
+
 char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
     
     if( currentBundleObjectIDs.size() == 0 ) {
@@ -595,7 +674,8 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
                                   "formatVersion=%d\n"
                                   "title=%s\n"
                                   "description=%s\n"
-                                  "transitions=1\n",
+                                  "transitions=1\n"
+                                  "categories=1\n",
                                   YUMMY_EXPORT_FORMAT_VERSION,
                                   metaTitle, metaDescription );
     delete [] metaTitle;
@@ -1036,6 +1116,21 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
         }
 
 
+    // categories, importers that don't know them skip them
+    int numCategoriesWritten = 0;
+
+    for( std::set<int>::iterator it = exportCategoryIDs.begin();
+         it != exportCategoryIDs.end(); it++ ) {
+
+        CategoryRecord *r = getCategory( *it );
+
+        if( r != NULL ) {
+            writeCategoryToFile( outFILE, r );
+            numCategoriesWritten++;
+            }
+        }
+
+
     // then the transitions, importers that don't know them skip them
     int numTransWritten = 0;
     File transFolder( NULL, "transitions" );
@@ -1149,13 +1244,15 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
     // total number of blocks in the zipped bundle
     int totalBlockCount =
         1 + uniqueSpriteIDs.size() + uniqueSoundIDs.size() +
-        numObjectsWritten + animations.size() + numTransWritten;
+        numObjectsWritten + animations.size() + numCategoriesWritten +
+        numTransWritten;
 
     printf( "Export has %d sprites, %d sounds, %d objects (%d only needed by "
-            "transitions), %d animations, and %d transitions\n",
+            "transitions), %d animations, %d categories, and "
+            "%d transitions\n",
             uniqueSpriteIDs.size(), uniqueSoundIDs.size(),
             numObjectsWritten, refObjectIDs.size(), animations.size(),
-            numTransWritten );
+            numCategoriesWritten, numTransWritten );
 
     char *header = autoSprintf( "%d %d#", totalBlockCount, inLength );
     
