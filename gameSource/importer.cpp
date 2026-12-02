@@ -1497,6 +1497,14 @@ ImportFileInfo::~ImportFileInfo() {
         }
     mObjectNames.deallocateStringElements();
     mLocalNames.deallocateStringElements();
+    mObjectTexts.deallocateStringElements();
+
+    for( int i=0; i<mSprites.size(); i++ ) {
+        delete [] mSprites.getElement( i )->data;
+        }
+    for( int i=0; i<mSounds.size(); i++ ) {
+        delete [] mSounds.getElement( i )->data;
+        }
 
     mTransNames.deallocateStringElements();
     mTransData.deallocateStringElements();
@@ -1518,6 +1526,17 @@ static File *getImportFile( ImportFileInfo *inInfo ) {
     File dir( NULL, inInfo->mDirName );
 
     return dir.getChildFile( inInfo->mFileName );
+    }
+
+
+
+static void keepAsset( SimpleVector<ImportAsset> *inList, ImportAsset inAsset,
+                       unsigned char *inData, int inLength ) {
+    inAsset.data = new unsigned char[ inLength ];
+    memcpy( inAsset.data, inData, inLength );
+    inAsset.length = inLength;
+
+    inList->push_back( inAsset );
     }
 
 
@@ -1768,6 +1787,10 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
                     int bankID = doesSpriteRecordExist( length, data, realTag,
                                                         mult, ax, ay );
 
+                    ImportAsset asset = { id, (char)( bankID != -1 ), NULL, 0,
+                                          mult, ax, ay, "" };
+                    keepAsset( &( inInfo->mSprites ), asset, data, length );
+
                     if( bankID != -1 ) {
                         inInfo->mNumSpritesPresent++;
 
@@ -1781,9 +1804,15 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
                 inInfo->mNumSounds++;
 
                 int id = -1;
-                sscanf( header, "sound %d", &id );
+                char soundType[8] = "";
+                sscanf( header, "sound %d %7s", &id, soundType );
 
                 int bankID = doesSoundRecordExist( length, data );
+
+                ImportAsset asset = { id, (char)( bankID != -1 ), NULL, 0,
+                                      0, 0, 0, "" };
+                strcpy( asset.soundType, soundType );
+                keepAsset( &( inInfo->mSounds ), asset, data, length );
 
                 if( bankID != -1 ) {
                     inInfo->mNumSoundsPresent++;
@@ -1795,6 +1824,11 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
             else if( strstr( header, "object " ) == header ) {
                 int id = -1;
                 sscanf( header, "object %d", &id );
+
+                char *objectText = new char[ length + 1 ];
+                memcpy( objectText, data, length );
+                objectText[ length ] = '\0';
+                inInfo->mObjectTexts.push_back( objectText );
 
                 inInfo->mObjectIDs.push_back( id );
                 inInfo->mObjectNames.push_back(

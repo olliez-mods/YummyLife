@@ -84,6 +84,25 @@ typedef struct ImportTransRow {
 // sounds go live at once, but objects and animations are only saved to
 // disk, so they appear after the editor is restarted.
 
+// a sprite or sound carried in a bundle, kept for previews
+typedef struct ImportAsset {
+        int bundleID;
+
+        // true if we already have it
+        char present;
+
+        unsigned char *data;
+        int length;
+
+        // sprites only
+        int multiplicative;
+        int anchorX, anchorY;
+
+        // sounds only, "AIFF" or "OGG"
+        char soundType[8];
+    } ImportAsset;
+
+
 class ImportFileInfo {
     public:
         ImportFileInfo( const char *inDirName, const char *inFileName );
@@ -107,6 +126,12 @@ class ImportFileInfo {
         int mNumSounds;
         int mNumSoundsPresent;
         int mNumAnimations;
+
+        SimpleVector<ImportAsset> mSprites;
+        SimpleVector<ImportAsset> mSounds;
+
+        // object file text, same order as mObjectIDs
+        SimpleVector<char*> mObjectTexts;
 
         SimpleVector<int> mObjectIDs;
         SimpleVector<char*> mObjectNames;

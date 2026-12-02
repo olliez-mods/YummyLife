@@ -65,6 +65,7 @@ exporter.cpp \
 EditorExportPage.cpp \
 EditorBundleImportPage.cpp \
 importer.cpp \
+importPreview.cpp \
 settingsToggle.cpp \
 
 

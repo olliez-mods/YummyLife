@@ -33,6 +33,8 @@ class EditorBundleImportPage : public GamePage, public ActionListener {
 
         virtual void pointerDown( float inX, float inY );
 
+        virtual void pointerMove( float inX, float inY );
+
         virtual void specialKeyDown( int inKeyCode );
 
     protected:
@@ -51,6 +53,14 @@ class EditorBundleImportPage : public GamePage, public ActionListener {
         TextButton mRemoveButton;
         TextButton mDeleteButton;
         TextButton mUndoButton;
+
+        TextButton mCreateSoundButton;
+        TextButton mUseSoundButton;
+        TextButton mEatSoundButton;
+        TextButton mDecaySoundButton;
+
+        // object row last hovered, -1 for none
+        int mPreviewObject;
 
         int mSelected;
         int mScroll;
@@ -98,6 +108,13 @@ class EditorBundleImportPage : public GamePage, public ActionListener {
         void setMessage( const char *inMessage );
 
         void updateVisible();
+
+        void setPreviewObject( int inIndex );
+
+        // shows the sound buttons that the previewed object has
+        void updateSoundButtons();
+
+        void drawPreview( ImportFileInfo *inInfo );
 
     };
 

@@ -11,6 +11,7 @@
 #include "message.h"
 
 #include "importer.h"
+#include "importPreview.h"
 
 
 
@@ -21,7 +22,12 @@ extern Font *smallFont;
 
 #define ROW_TOP 205
 #define ROW_HIGH 24
-#define NUM_ROWS 12
+#define NUM_ROWS 5
+
+// picture of the hovered object, under the bundle list
+#define PREVIEW_TOP 68
+#define PREVIEW_BOTTOM -122
+#define SOUND_BUTTON_Y -142
 
 #define LIST_LEFT -620
 #define LIST_RIGHT -256
@@ -46,7 +52,12 @@ EditorBundleImportPage::EditorBundleImportPage()
           mStartButton( smallFont, -370, -240, "Start Import" ),
           mRemoveButton( smallFont, -200, -240, "Remove Import" ),
           mDeleteButton( smallFont, -30, -240, "Delete Import" ),
-          mUndoButton( mainFont, -360, -150, "Undo Last Import" ),
+          mUndoButton( smallFont, -540, -184, "Undo Last Import" ),
+          mCreateSoundButton( smallFont, -575, SOUND_BUTTON_Y, "Create" ),
+          mUseSoundButton( smallFont, -483, SOUND_BUTTON_Y, "Use" ),
+          mEatSoundButton( smallFont, -391, SOUND_BUTTON_Y, "Eat" ),
+          mDecaySoundButton( smallFont, -299, SOUND_BUTTON_Y, "Decay" ),
+          mPreviewObject( -1 ),
           mSelected( -1 ),
           mScroll( 0 ),
           mObjectScroll( 0 ),
@@ -75,6 +86,24 @@ EditorBundleImportPage::EditorBundleImportPage()
     addComponent( &mDeleteButton );
     addComponent( &mUndoButton );
 
+    // packed left to right, each sized for its longest label
+    TextButton *row[4] = { &mModeButton, &mStartButton,
+                           &mRemoveButton, &mDeleteButton };
+    const char *widest[4] = { "Mode: REPLACE", "Start Import",
+                              "Remove Import", "Really Delete?" };
+    const char *initial[4] = { "Mode: ADD", "Start Import",
+                               "Remove Import", "Delete Import" };
+    double left = LIST_LEFT;
+
+    for( int i=0; i<4; i++ ) {
+        row[i]->setLabelText( widest[i] );
+        double wide = row[i]->getWidth();
+        row[i]->setLabelText( initial[i] );
+
+        row[i]->setPosition( left + wide / 2, -240 );
+        left += wide + 8;
+        }
+
     mObjectEditorButton.addActionListener( this );
     mExportEditorButton.addActionListener( this );
     mLoadButton.addActionListener( this );
@@ -85,6 +114,13 @@ EditorBundleImportPage::EditorBundleImportPage()
     mRemoveButton.addActionListener( this );
     mDeleteButton.addActionListener( this );
     mUndoButton.addActionListener( this );
+
+    TextButton *soundButtons[4] = { &mCreateSoundButton, &mUseSoundButton,
+                                    &mEatSoundButton, &mDecaySoundButton };
+    for( int i=0; i<4; i++ ) {
+        addComponent( soundButtons[i] );
+        soundButtons[i]->addActionListener( this );
+        }
 
     updateVisible();
     }
@@ -162,6 +198,48 @@ void EditorBundleImportPage::updateVisible() {
     mUndoDescription = importGetUndoDescription();
 
     mUndoButton.setVisible( mUndoDescription != NULL && ! mImporting );
+
+    updateSoundButtons();
+    }
+
+
+
+void EditorBundleImportPage::updateSoundButtons() {
+    TextButton *buttons[4] = { &mCreateSoundButton, &mUseSoundButton,
+                               &mEatSoundButton, &mDecaySoundButton };
+    const char *names[4] = { "Create", "Use", "Eat", "Decay" };
+
+    ImportFileInfo *info = NULL;
+
+    if( mSelected >= 0 ) {
+        info = importGetFileInfo( mSelected );
+        }
+
+    for( int i=0; i<4; i++ ) {
+        int state = 0;
+
+        if( info != NULL && ! mImporting && mPreviewObject >= 0 ) {
+            state = importPreviewSoundState( info, mPreviewObject, i );
+            }
+
+        if( state != 0 ) {
+            // + marks a sound we don't have yet
+            char *label = autoSprintf( "%s%s", names[i],
+                                       state == 2 ? " +" : "" );
+            buttons[i]->setLabelText( label );
+            delete [] label;
+            }
+        buttons[i]->setVisible( state != 0 );
+        }
+    }
+
+
+
+void EditorBundleImportPage::setPreviewObject( int inIndex ) {
+    if( inIndex != mPreviewObject ) {
+        mPreviewObject = inIndex;
+        updateSoundButtons();
+        }
     }
 
 
@@ -169,6 +247,15 @@ void EditorBundleImportPage::updateVisible() {
 void EditorBundleImportPage::select( int inIndex ) {
     mSelected = inIndex;
     mObjectScroll = 0;
+
+    clearImportPreview();
+
+    mPreviewObject = -1;
+    ImportFileInfo *selected = importGetFileInfo( mSelected );
+
+    if( selected != NULL && selected->mObjectIDs.size() > 0 ) {
+        mPreviewObject = 0;
+        }
     mShowTrans = false;
 
     mDeleteArmed = false;
@@ -439,6 +526,28 @@ void EditorBundleImportPage::actionPerformed( GUIComponent *inTarget ) {
             select( clampSelection( mSelected ) );
             }
         }
+    else if( inTarget == &mCreateSoundButton ||
+             inTarget == &mUseSoundButton ||
+             inTarget == &mEatSoundButton ||
+             inTarget == &mDecaySoundButton ) {
+
+        ImportFileInfo *info = importGetFileInfo( mSelected );
+
+        if( info != NULL && mPreviewObject >= 0 ) {
+            int slot = PREVIEW_SOUND_CREATE;
+
+            if( inTarget == &mUseSoundButton ) {
+                slot = PREVIEW_SOUND_USE;
+                }
+            else if( inTarget == &mEatSoundButton ) {
+                slot = PREVIEW_SOUND_EAT;
+                }
+            else if( inTarget == &mDecaySoundButton ) {
+                slot = PREVIEW_SOUND_DECAY;
+                }
+            playImportPreviewSound( info, mPreviewObject, slot );
+            }
+        }
     else if( inTarget == &mUndoButton ) {
         if( ! mUndoArmed ) {
             mUndoArmed = true;
@@ -605,6 +714,85 @@ void EditorBundleImportPage::pointerDown( float inX, float inY ) {
 
 
 
+void EditorBundleImportPage::pointerMove( float inX, float inY ) {
+    if( mImporting || mShowTrans || mObjectRowCount == 0 ||
+        inX < DETAIL_LEFT || inX > DETAIL_RIGHT ) {
+        // keeps the last one, so the sound buttons can be reached
+        return;
+        }
+
+    ImportFileInfo *info = importGetFileInfo( mSelected );
+
+    if( info == NULL || ! info->mScanned ) {
+        return;
+        }
+
+    int row = (int)floor( ( mObjectRowTop + OBJECT_ROW_HIGH / 2 - inY ) /
+                          OBJECT_ROW_HIGH );
+
+    if( row >= 0 && row < mObjectRowCount &&
+        mObjectScroll + row < info->mObjectIDs.size() ) {
+
+        setPreviewObject( mObjectScroll + row );
+        }
+    }
+
+
+
+void EditorBundleImportPage::drawPreview( ImportFileInfo *inInfo ) {
+    if( mImporting || mPreviewObject < 0 ||
+        mPreviewObject >= inInfo->mObjectIDs.size() ) {
+        return;
+        }
+
+    double middle = ( LIST_LEFT + LIST_RIGHT ) / 2.0;
+    double wide = LIST_RIGHT - LIST_LEFT;
+
+    setDrawColor( 0.5, 0.5, 0.5, 1 );
+    drawRect( LIST_LEFT, PREVIEW_BOTTOM, LIST_RIGHT, PREVIEW_TOP );
+
+    int state = inInfo->mObjectStates.getElementDirect( mPreviewObject );
+
+    // side by side only when ours is different
+    char compare = ( state == IMPORT_STATE_SAME_NAME ||
+                     state == IMPORT_STATE_DIFFERENT );
+
+    char *name = fitText(
+        inInfo->mObjectNames.getElementDirect( mPreviewObject ), 36 );
+
+    setDrawColor( 0, 0, 0, 1 );
+    drawSmall( name, LIST_LEFT + 6, PREVIEW_TOP - 12 );
+    delete [] name;
+
+    double pictureHigh = PREVIEW_TOP - PREVIEW_BOTTOM - 48;
+    double pictureY = PREVIEW_BOTTOM + 8 + pictureHigh / 2;
+
+    if( compare ) {
+        setDrawColor( 0, 0, 0, 1 );
+        drawSmall( "yours", LIST_LEFT + 6, PREVIEW_TOP - 28 );
+        drawSmall( "bundle", middle + 6, PREVIEW_TOP - 28 );
+        drawRect( middle - 1, PREVIEW_BOTTOM, middle + 1, PREVIEW_TOP - 22 );
+
+        doublePair left = { middle - wide / 4, pictureY };
+        drawLocalPreviewObject(
+            inInfo->mObjectIDs.getElementDirect( mPreviewObject ),
+            left, wide / 2 - 16, pictureHigh );
+
+        doublePair right = { middle + wide / 4, pictureY };
+        drawImportPreviewObject( inInfo, mPreviewObject, right,
+                                 wide / 2 - 16, pictureHigh );
+        }
+    else {
+        doublePair center = { middle, pictureY };
+        drawImportPreviewObject( inInfo, mPreviewObject, center,
+                                 wide - 16, pictureHigh );
+        }
+
+    setDrawColor( 1, 1, 1, 1 );
+    }
+
+
+
 void EditorBundleImportPage::specialKeyDown( int inKeyCode ) {
     if( mImporting ) {
         return;
@@ -720,9 +908,9 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
         }
 
     if( mUndoDescription != NULL && ! mImporting ) {
-        char *fitLast = fitText( mUndoDescription, 24 );
-        char *last = autoSprintf( "Last import: %s", fitLast );
-        drawSmall( last, LIST_LEFT + 6, -180 );
+        char *fitLast = fitText( mUndoDescription, 36 );
+        char *last = autoSprintf( "Last: %s", fitLast );
+        drawSmall( last, LIST_LEFT + 6, -210 );
         delete [] last;
         delete [] fitLast;
         }
@@ -730,6 +918,10 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
 
     // details of the selected bundle
     ImportFileInfo *info = NULL;
+
+    if( mSelected >= 0 && importGetFileInfo( mSelected ) != NULL ) {
+        drawPreview( importGetFileInfo( mSelected ) );
+        }
 
     mObjectRowCount = 0;
     mMoreAboveY = -10000;
