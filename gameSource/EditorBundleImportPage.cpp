@@ -258,6 +258,72 @@ void EditorBundleImportPage::setPreviewObject( int inIndex ) {
 
 
 
+// the object list shows what was exported, then a heading, then the objects
+// that are only there for the transitions
+// returns the object index for a row, or -1 for the heading
+static int getRowObject( ImportFileInfo *inInfo, int inRow ) {
+    int row = 0;
+
+    for( int pass=0; pass<2; pass++ ) {
+        char headingDone = false;
+
+        for( int i=0; i<inInfo->mObjectFlags.size(); i++ ) {
+            char isRef = ( inInfo->mObjectFlags.getElementDirect( i ) ==
+                           IMPORT_FLAG_REF );
+
+            if( isRef != ( pass == 1 ) ) {
+                continue;
+                }
+            if( isRef && ! headingDone ) {
+                if( row == inRow ) {
+                    return -1;
+                    }
+                row++;
+                headingDone = true;
+                }
+            if( row == inRow ) {
+                return i;
+                }
+            row++;
+            }
+        }
+    return -1;
+    }
+
+
+
+static int getNumNeeded( ImportFileInfo *inInfo ) {
+    int num = 0;
+
+    for( int i=0; i<inInfo->mObjectFlags.size(); i++ ) {
+        if( inInfo->mObjectFlags.getElementDirect( i ) == IMPORT_FLAG_REF ) {
+            num++;
+            }
+        }
+    return num;
+    }
+
+
+
+// for a needed object, skipping usually means ours is used instead
+static const char *getNeededActionName( int inAction, int inState ) {
+    if( inAction == IMPORT_ACTION_REPLACE ) {
+        return "REPLACE";
+        }
+    if( inAction == IMPORT_ACTION_ADD ) {
+        return "ADD";
+        }
+    if( inState == IMPORT_STATE_IDENTICAL ) {
+        return "HAVE";
+        }
+    if( inState == IMPORT_STATE_SAME_NAME ) {
+        return "YOURS";
+        }
+    return "SKIP";
+    }
+
+
+
 void EditorBundleImportPage::select( int inIndex ) {
     mSelected = inIndex;
     mObjectScroll = 0;
@@ -270,7 +336,11 @@ void EditorBundleImportPage::select( int inIndex ) {
     ImportFileInfo *selected = importGetFileInfo( mSelected );
 
     if( selected != NULL && selected->mObjectIDs.size() > 0 ) {
-        mPreviewObject = 0;
+        mPreviewObject = getRowObject( selected, 0 );
+
+        if( mPreviewObject == -1 ) {
+            mPreviewObject = getRowObject( selected, 1 );
+            }
         }
     mShowTrans = false;
 
@@ -384,7 +454,8 @@ int EditorBundleImportPage::getListSize( ImportFileInfo *inInfo ) {
     if( mShowTrans ) {
         return inInfo->mTransRows.size();
         }
-    return inInfo->mObjectIDs.size();
+    return inInfo->mObjectIDs.size() +
+        ( getNumNeeded( inInfo ) > 0 ? 1 : 0 );
     }
 
 
@@ -713,6 +784,12 @@ void EditorBundleImportPage::pointerDown( float inX, float inY ) {
                 return;
                 }
 
+            o = getRowObject( info, o );
+
+            if( o == -1 ) {
+                return;
+                }
+
             // add -> replace -> skip
             int action = info->mObjectActions.getElementDirect( o );
             int next = ( action + 1 ) % 3;
@@ -774,7 +851,11 @@ void EditorBundleImportPage::pointerMove( float inX, float inY ) {
             mPreviewTrans = mObjectScroll + row;
             }
         else {
-            setPreviewObject( mObjectScroll + row );
+            int object = getRowObject( info, mObjectScroll + row );
+
+            if( object != -1 ) {
+                setPreviewObject( object );
+                }
             }
         }
     }
@@ -1378,6 +1459,12 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                 line = autoSprintf( "Transitions: %d   (click to toggle)",
                                     info->mTransRows.size() );
                 }
+            else if( getNumNeeded( info ) > 0 ) {
+                line = autoSprintf(
+                    "%d exported, %d needed   (* = edited)",
+                    info->mObjectIDs.size() - getNumNeeded( info ),
+                    getNumNeeded( info ) );
+                }
             else {
                 line = autoSprintf(
                     "Objects: %d   (click to change, * = edited)",
@@ -1453,6 +1540,17 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                     continue;
                     }
 
+                o = getRowObject( info, o );
+
+                if( o == -1 ) {
+                    setDrawColor( 0.55, 0.75, 1, 1 );
+                    drawSmall( "Needed by transitions, not part of the export:",
+                               DETAIL_LEFT,
+                               mObjectRowTop - r * OBJECT_ROW_HIGH );
+                    setDrawColor( 1, 1, 1, 1 );
+                    continue;
+                    }
+
                 int action = info->mObjectActions.getElementDirect( o );
                 const char *name = info->mObjectNames.getElementDirect( o );
                 const char *local = info->mLocalNames.getElementDirect( o );
@@ -1480,6 +1578,22 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
 
                 double rowY = mObjectRowTop - r * OBJECT_ROW_HIGH;
 
+                char needed = ( info->mObjectFlags.getElementDirect( o ) ==
+                                IMPORT_FLAG_REF );
+                if( needed ) {
+                    actionLabel = getNeededActionName( action, state );
+
+                    if( action == IMPORT_ACTION_SKIP &&
+                        state != IMPORT_STATE_IDENTICAL &&
+                        state != IMPORT_STATE_SAME_NAME ) {
+                        // the transitions have nothing to use
+                        setDrawColor( 1, 0.4, 0.4, 1 );
+                        }
+                    else if( action == IMPORT_ACTION_SKIP ) {
+                        setDrawColor( 0.55, 0.75, 1, 1 );
+                        }
+                    }
+
                 drawSmall( actionLabel, DETAIL_LEFT, rowY );
 
                 // what the exporter asked for, and what the importer picked
@@ -1505,11 +1619,6 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                     drawSmall( "*", DETAIL_LEFT - 12, rowY );
                     }
 
-                if( exportFlag == IMPORT_FLAG_REF && ! edited ) {
-                    setDrawColor( 0.6, 0.6, 0.6, 1 );
-                    drawSmall( "needed", DETAIL_LEFT + 640, rowY );
-                    }
-
                 if( edited || overridden ) {
                     char *noteText;
 
@@ -1519,10 +1628,10 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                             getShortActionName( exportAction ),
                             getShortActionName( defaultAction ) );
                         }
-                    else if( exportFlag == IMPORT_FLAG_REF ) {
+                    else if( needed ) {
                         noteText = autoSprintf(
-                            "needed %s",
-                            getShortActionName( defaultAction ) );
+                            "was %s",
+                            getNeededActionName( defaultAction, state ) );
                         }
                     else if( exportAction != -1 ) {
                         noteText = autoSprintf(
