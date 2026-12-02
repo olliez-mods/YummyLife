@@ -571,6 +571,77 @@ void EditorExportPage::draw( doublePair inViewCenter,
             smallFontFixed->drawString( modeString, hashPos, alignLeft );
 
             delete [] modeString;
+
+            SimpleVector<int> *refObjects = getExportReferenceObjects();
+
+            char *needString = autoSprintf( "needs: %d objects, %d trans.",
+                                            refObjects->size(),
+                                            getExportTransitionCount() );
+            hashPos.y -= 18;
+
+            smallFontFixed->drawString( needString, hashPos, alignLeft );
+
+            delete [] needString;
+
+            int numLeftOut = getExportCategoryTransitionsLeftOut();
+
+            if( numLeftOut > 0 ) {
+                char *leftOutString =
+                    autoSprintf( "%d with categories skipped", numLeftOut );
+                hashPos.y -= 18;
+
+                smallFontFixed->drawString( leftOutString, hashPos, alignLeft );
+
+                delete [] leftOutString;
+                }
+
+            if( refObjects->size() > 0 ) {
+                // their own section, these aren't being edited
+                doublePair refPos = { 330, 205 };
+
+                setDrawColor( 0.7, 0.7, 0.7, 1 );
+
+                char *refHeader = autoSprintf( "Needed objects (%d):",
+                                               refObjects->size() );
+                smallFont->drawString( refHeader, refPos, alignLeft );
+                delete [] refHeader;
+
+                int maxShown = 12;
+
+                for( int r=0; r<refObjects->size() && r<maxShown; r++ ) {
+                    int refID = refObjects->getElementDirect( r );
+                    ObjectRecord *refObject = getObject( refID, true );
+
+                    const char *refName = "";
+
+                    if( refObject != NULL && refObject->description != NULL ) {
+                        refName = refObject->description;
+                        }
+
+                    char *refLine;
+
+                    if( strlen( refName ) > 22 ) {
+                        refLine = autoSprintf( "%d  %.20s..", refID, refName );
+                        }
+                    else {
+                        refLine = autoSprintf( "%d  %s", refID, refName );
+                        }
+
+                    refPos.y -= 16;
+                    smallFont->drawString( refLine, refPos, alignLeft );
+                    delete [] refLine;
+                    }
+
+                if( refObjects->size() > maxShown ) {
+                    char *moreLine = autoSprintf( "+ %d more",
+                                                  refObjects->size() - maxShown );
+                    refPos.y -= 16;
+                    smallFont->drawString( moreLine, refPos, alignLeft );
+                    delete [] moreLine;
+                    }
+
+                setDrawColor( 1, 1, 1, 1 );
+                }
             }
         }
 
@@ -609,6 +680,9 @@ void EditorExportPage::step() {
 
 
 void EditorExportPage::makeActive( char inFresh ) {
+    // transitions may have been edited since the last visit
+    refreshExportExtras();
+    
     if( !inFresh ) {
         return;
         }

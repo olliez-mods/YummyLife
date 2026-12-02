@@ -15,6 +15,24 @@ char doesExportContain( int inObjectID );
 void setExportObjectReplace( int inObjectID, char inReplace );
 char isExportObjectReplace( int inObjectID );
 
+// Objects that the exported transitions use but that aren't in the export
+// themselves.  They travel in the bundle as mode=ref, so the importer
+// can skip them if the receiver already has them.
+// sorted, owned by the exporter
+SimpleVector<int> *getExportReferenceObjects();
+
+// transitions that go in the bundle, any that involve an exported object
+int getExportTransitionCount();
+
+// transitions left out because they involve a category
+int getExportCategoryTransitionsLeftOut();
+
+// export objects plus reference objects, sorted
+void getFullExportList( SimpleVector<int> *outList );
+
+// call after the transitions or objects changed behind the exporter's back
+void refreshExportExtras();
+
 
 // clears all previously-added objects from the current export bundle
 // without saving it.

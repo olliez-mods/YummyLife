@@ -12,6 +12,7 @@
 
 #include "exporter.h"
 #include "importer.h"
+#include "categoryBank.h"
 
 #include "spriteBank.h"
 #include "soundBank.h"
@@ -1480,6 +1481,8 @@ ImportFileInfo::ImportFileInfo( const char *inDirName,
           mNumSprites( 0 ), mNumSpritesPresent( 0 ),
           mNumSounds( 0 ), mNumSoundsPresent( 0 ),
           mNumAnimations( 0 ) {
+
+    mHasTransitions = false;
     }
 
 
@@ -1496,6 +1499,15 @@ ImportFileInfo::~ImportFileInfo() {
         }
     mObjectNames.deallocateStringElements();
     mLocalNames.deallocateStringElements();
+
+    mTransNames.deallocateStringElements();
+    mTransData.deallocateStringElements();
+    mKeptRemovals.deallocateStringElements();
+
+    for( int i=0; i<mTransRows.size(); i++ ) {
+        delete [] mTransRows.getElement( i )->fileName;
+        delete [] mTransRows.getElement( i )->text;
+        }
     }
 
 
@@ -1526,6 +1538,9 @@ static void readMetaBlock( ImportFileInfo *inInfo,
     for( int i=0; i<numLines; i++ ) {
         if( strstr( lines[i], "title=" ) == lines[i] ) {
             inInfo->mTitle = stringDuplicate( &( lines[i][6] ) );
+            }
+        else if( strstr( lines[i], "transitions=1" ) == lines[i] ) {
+            inInfo->mHasTransitions = true;
             }
         else if( strstr( lines[i], "description=" ) == lines[i] ) {
             inInfo->mDescription = stringDuplicate( &( lines[i][12] ) );
@@ -1704,6 +1719,10 @@ static char isObjectIdenticalToLocal( int inID, unsigned char *inData,
 
 
 
+static void updateTransRows( ImportFileInfo *inInfo );
+
+
+
 // scans the file (decompress, hash check) without applying anything
 static void previewImportFile( ImportFileInfo *inInfo ) {
     File *file = getImportFile( inInfo );
@@ -1791,6 +1810,9 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
                 else if( strstr( header, " mode=new " ) != NULL ) {
                     flag = IMPORT_FLAG_NEW;
                     }
+                else if( strstr( header, " mode=ref " ) != NULL ) {
+                    flag = IMPORT_FLAG_REF;
+                    }
                 inInfo->mObjectFlags.push_back( flag );
 
                 // filled in below, once all the sprites and sounds are known
@@ -1798,6 +1820,19 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
                 inInfo->mObjectStates.push_back( IMPORT_STATE_NEW );
                 inInfo->mObjectActions.push_back( IMPORT_ACTION_ADD );
                 inInfo->mObjectDefaultActions.push_back( IMPORT_ACTION_ADD );
+                }
+            else if( strstr( header, "trans " ) == header ) {
+                char transName[100];
+                transName[0] = '\0';
+                sscanf( header, "trans %99s", transName );
+
+                char *transText = new char[ length + 1 ];
+                memcpy( transText, data, length );
+                transText[ length ] = '\0';
+
+                inInfo->mTransNames.push_back( stringDuplicate( transName ) );
+                inInfo->mTransData.push_back( transText );
+                inInfo->mTransEnabled.push_back( true );
                 }
             else if( strstr( header, "anim " ) == header ) {
                 inInfo->mNumAnimations++;
@@ -1845,7 +1880,17 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
 
             int action = IMPORT_ACTION_ADD;
 
-            if( flag == IMPORT_FLAG_REPLACE ) {
+            if( flag == IMPORT_FLAG_REF ) {
+                // only needed so the transitions have something to point
+                // at, never overwrites, adds only if it is missing
+                if( state == IMPORT_STATE_NEW ) {
+                    action = IMPORT_ACTION_ADD;
+                    }
+                else {
+                    action = IMPORT_ACTION_SKIP;
+                    }
+                }
+            else if( flag == IMPORT_FLAG_REPLACE ) {
                 // follows the exporter, a conflict is only a warning.
                 // there is nothing to replace if the ID is unused here
                 if( state != IMPORT_STATE_NEW ) {
@@ -1864,6 +1909,8 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
 
             objectIndex++;
             }
+
+        updateTransRows( inInfo );
         }
 
     clearImportState();
@@ -1921,10 +1968,11 @@ int importScanFolders() {
 
 #define IMPORT_BACKUP_DIR "importBackups"
 
-#define NUM_IMPORT_DATA_DIRS 5
+#define NUM_IMPORT_DATA_DIRS 6
 
 static const char *importDataDirs[NUM_IMPORT_DATA_DIRS] =
-    { "objects", "animations", "sprites", "sounds", "soundsRaw" };
+    { "objects", "animations", "sprites", "sounds", "soundsRaw",
+      "transitions" };
 
 // file names in each data dir, from before the import started
 static std::set<std::string> importBeforeNames[NUM_IMPORT_DATA_DIRS];
@@ -2377,6 +2425,11 @@ void importSetAllActions( int inIndex, char inReplace ) {
         char haveLocal =
             ( info->mLocalNames.getElementDirect( i )[0] != '\0' );
 
+        if( info->mObjectFlags.getElementDirect( i ) == IMPORT_FLAG_REF ) {
+            // needed objects aren't part of what was exported
+            continue;
+            }
+
         int action = IMPORT_ACTION_ADD;
 
         if( inReplace && haveLocal ) {
@@ -2384,6 +2437,570 @@ void importSetAllActions( int inIndex, char inReplace ) {
             }
         *( info->mObjectActions.getElement( i ) ) = action;
         }
+    }
+
+
+
+// ---- transitions
+
+// stand-ins for IDs that aren't known before the import runs
+#define TRANS_ID_NEW -1000000
+#define TRANS_ID_UNRESOLVED -1000001
+
+
+static ImportFileInfo *importCurrentInfo = NULL;
+
+static int importNumTransWritten = 0;
+static int importNumTransRemoved = 0;
+
+
+
+// false if the name isn't actor_target plus flag letters, which also keeps a
+// bundle from writing outside the transitions folder
+static char parseTransName( const char *inName, int *outActor,
+                            int *outTarget, const char **outSuffix ) {
+    int length = 0;
+
+    if( sscanf( inName, "%d_%d%n", outActor, outTarget, &length ) != 2 ) {
+        return false;
+        }
+    *outSuffix = &( inName[ length ] );
+
+    for( const char *c = *outSuffix; *c != '\0'; c++ ) {
+        if( ! ( *c == '_' || ( *c >= 'A' && *c <= 'Z' ) ) ) {
+            return false;
+            }
+        }
+    return true;
+    }
+
+
+
+// destroyed by caller, NULL if there is no such transition
+static char *readTransFile( const char *inName ) {
+    File dir( NULL, "transitions" );
+
+    char *fileName = autoSprintf( "%s.txt", inName );
+    File *file = dir.getChildFile( fileName );
+    delete [] fileName;
+
+    char *text = NULL;
+
+    if( file->exists() ) {
+        text = file->readFileContents();
+        }
+    delete file;
+
+    return text;
+    }
+
+
+
+// same text, ignoring line endings and trailing white space
+static char isTransTextSame( const char *inA, const char *inB ) {
+    std::string a( inA );
+    std::string b( inB );
+
+    std::string *both[2] = { &a, &b };
+
+    for( int i=0; i<2; i++ ) {
+        std::string clean;
+
+        for( size_t c=0; c<both[i]->size(); c++ ) {
+            if( ( *both[i] )[c] != '\r' ) {
+                clean += ( *both[i] )[c];
+                }
+            }
+        while( clean.size() > 0 &&
+               isspace( (unsigned char)clean[ clean.size() - 1 ] ) ) {
+            clean.erase( clean.size() - 1 );
+            }
+        *( both[i] ) = clean;
+        }
+    return a == b;
+    }
+
+
+
+// swaps the two result IDs on the first line, destroyed by caller
+static char *remapTransText( const char *inText, int inNewActor,
+                             int inNewTarget ) {
+    int newActor, newTarget;
+    int length = 0;
+
+    if( sscanf( inText, "%d %d%n", &newActor, &newTarget, &length ) != 2 ) {
+        return NULL;
+        }
+    return autoSprintf( "%d %d%s", inNewActor, inNewTarget,
+                        &( inText[ length ] ) );
+    }
+
+
+
+// where a bundle object ID ends up
+// inFinal uses the IDs the running import actually wrote
+static int resolveBundleID( ImportFileInfo *inInfo, int inID, char inFinal ) {
+    if( inID <= 0 ) {
+        return inID;
+        }
+
+    int index = inInfo->mObjectIDs.getElementIndex( inID );
+
+    if( index == -1 ) {
+        return TRANS_ID_UNRESOLVED;
+        }
+
+    int action = inInfo->mObjectActions.getElementDirect( index );
+    int state = inInfo->mObjectStates.getElementDirect( index );
+
+    if( action == IMPORT_ACTION_SKIP ) {
+        // the local object stands in only if it is the same object
+        if( state == IMPORT_STATE_IDENTICAL ||
+            state == IMPORT_STATE_SAME_NAME ) {
+            return inID;
+            }
+        return TRANS_ID_UNRESOLVED;
+        }
+
+    if( inFinal ) {
+        int mapped = applyMap( &objectIDMap, inID );
+
+        if( mapped == -1 ) {
+            return TRANS_ID_UNRESOLVED;
+            }
+        return mapped;
+        }
+
+    if( action == IMPORT_ACTION_REPLACE && state != IMPORT_STATE_NEW ) {
+        return inID;
+        }
+    return TRANS_ID_NEW;
+    }
+
+
+
+static std::string getShortIDName( ImportFileInfo *inInfo, int inID,
+                                   char inFromBundle ) {
+    if( inID == 0 ) {
+        return "nothing";
+        }
+    if( inID == -1 ) {
+        return "time";
+        }
+
+    std::string name;
+
+    int index = -1;
+
+    if( inFromBundle ) {
+        index = inInfo->mObjectIDs.getElementIndex( inID );
+        }
+
+    if( index != -1 ) {
+        name = inInfo->mObjectNames.getElementDirect( index );
+        }
+    else {
+        ObjectRecord *o = NULL;
+
+        if( inID > 0 ) {
+            o = getObject( inID, true );
+            }
+        if( o != NULL && o->description != NULL ) {
+            name = o->description;
+            }
+        else {
+            char *number = autoSprintf( "%d", inID );
+            name = number;
+            delete [] number;
+            }
+        }
+
+    if( name.size() > 14 ) {
+        name = name.substr( 0, 12 ) + "..";
+        }
+    return name;
+    }
+
+
+
+static char *makeTransText( ImportFileInfo *inInfo, const int *inIDs,
+                            const char *inSuffix, char inFromBundle ) {
+    std::string text =
+        getShortIDName( inInfo, inIDs[0], inFromBundle ) + " + " +
+        getShortIDName( inInfo, inIDs[1], inFromBundle ) + " = " +
+        getShortIDName( inInfo, inIDs[2], inFromBundle ) + " + " +
+        getShortIDName( inInfo, inIDs[3], inFromBundle );
+
+    if( inSuffix[0] != '\0' ) {
+        text += "  ";
+        text += inSuffix;
+        }
+    return stringDuplicate( text.c_str() );
+    }
+
+
+
+static int findString( SimpleVector<char*> *inList, const char *inString ) {
+    for( int i=0; i<inList->size(); i++ ) {
+        if( strcmp( inList->getElementDirect( i ), inString ) == 0 ) {
+            return i;
+            }
+        }
+    return -1;
+    }
+
+
+
+static void updateTransRows( ImportFileInfo *inInfo ) {
+    for( int i=0; i<inInfo->mTransRows.size(); i++ ) {
+        delete [] inInfo->mTransRows.getElement( i )->fileName;
+        delete [] inInfo->mTransRows.getElement( i )->text;
+        }
+    inInfo->mTransRows.deleteAll();
+
+    // local names the bundle speaks for
+    std::set<std::string> covered;
+
+    for( int i=0; i<inInfo->mTransNames.size(); i++ ) {
+        const char *name = inInfo->mTransNames.getElementDirect( i );
+        const char *data = inInfo->mTransData.getElementDirect( i );
+
+        int ids[4];
+        const char *suffix;
+
+        if( ! parseTransName( name, &( ids[0] ), &( ids[1] ), &suffix ) ||
+            sscanf( data, "%d %d", &( ids[2] ), &( ids[3] ) ) != 2 ) {
+            continue;
+            }
+
+        int mapped[4];
+        char anyNew = false;
+        char anyUnresolved = false;
+
+        for( int k=0; k<4; k++ ) {
+            mapped[k] = resolveBundleID( inInfo, ids[k], false );
+
+            if( mapped[k] == TRANS_ID_NEW ) {
+                anyNew = true;
+                }
+            if( mapped[k] == TRANS_ID_UNRESOLVED ) {
+                anyUnresolved = true;
+                }
+            }
+
+        char *localName = NULL;
+
+        if( mapped[0] != TRANS_ID_NEW && mapped[1] != TRANS_ID_NEW ) {
+            int actor = mapped[0];
+            int target = mapped[1];
+
+            if( actor == TRANS_ID_UNRESOLVED ) {
+                actor = ids[0];
+                }
+            if( target == TRANS_ID_UNRESOLVED ) {
+                target = ids[1];
+                }
+            localName = autoSprintf( "%d_%d%s", actor, target, suffix );
+            covered.insert( localName );
+            }
+
+        ImportTransRow row;
+        row.bundleIndex = i;
+        row.outsideBundle = false;
+        row.kind = IMPORT_TRANS_NEW;
+
+        if( anyUnresolved ) {
+            row.kind = IMPORT_TRANS_UNRESOLVED;
+            }
+        else if( localName != NULL ) {
+            char *local = readTransFile( localName );
+
+            if( local != NULL ) {
+                row.kind = IMPORT_TRANS_DIFFERS;
+
+                // a result that gets a new ID can't match what is there
+                char *remapped = NULL;
+
+                if( ! anyNew ) {
+                    remapped = remapTransText( data, mapped[2], mapped[3] );
+                    }
+
+                if( remapped != NULL ) {
+                    if( isTransTextSame( remapped, local ) ) {
+                        row.kind = IMPORT_TRANS_IDENTICAL;
+                        }
+                    delete [] remapped;
+                    }
+                delete [] local;
+                }
+            }
+
+        row.enabled =
+            ( row.kind == IMPORT_TRANS_NEW ||
+              row.kind == IMPORT_TRANS_DIFFERS ) &&
+            inInfo->mTransEnabled.getElementDirect( i );
+
+        row.fileName =
+            stringDuplicate( localName != NULL ? localName : name );
+        row.text = makeTransText( inInfo, ids, suffix, true );
+
+        if( localName != NULL ) {
+            delete [] localName;
+            }
+        inInfo->mTransRows.push_back( row );
+        }
+
+    if( ! inInfo->mHasTransitions ) {
+        return;
+        }
+
+    // objects being replaced get their transitions rebuilt
+    std::set<int> replaced;
+
+    for( int i=0; i<inInfo->mObjectIDs.size(); i++ ) {
+        if( inInfo->mObjectActions.getElementDirect( i ) ==
+            IMPORT_ACTION_REPLACE &&
+            inInfo->mObjectStates.getElementDirect( i ) != IMPORT_STATE_NEW &&
+            // a needed object's transitions aren't all in the bundle
+            inInfo->mObjectFlags.getElementDirect( i ) != IMPORT_FLAG_REF ) {
+
+            replaced.insert( inInfo->mObjectIDs.getElementDirect( i ) );
+            }
+        }
+
+    if( replaced.size() == 0 ) {
+        return;
+        }
+
+    std::set<std::string> localFiles;
+    listDirNames( "transitions", &localFiles );
+
+    for( std::set<std::string>::iterator it = localFiles.begin();
+         it != localFiles.end(); it++ ) {
+
+        if( it->size() <= 4 ||
+            it->compare( it->size() - 4, 4, ".txt" ) != 0 ) {
+            continue;
+            }
+        std::string stem = it->substr( 0, it->size() - 4 );
+
+        int ids[4];
+        const char *suffix;
+
+        if( ! parseTransName( stem.c_str(),
+                              &( ids[0] ), &( ids[1] ), &suffix ) ) {
+            continue;
+            }
+        if( replaced.count( ids[0] ) == 0 && replaced.count( ids[1] ) == 0 ) {
+            continue;
+            }
+        if( covered.count( stem ) > 0 ) {
+            continue;
+            }
+
+        char *local = readTransFile( stem.c_str() );
+
+        if( local == NULL ) {
+            continue;
+            }
+        int numRead = sscanf( local, "%d %d", &( ids[2] ), &( ids[3] ) );
+        delete [] local;
+
+        if( numRead != 2 ) {
+            continue;
+            }
+
+        char usesCategory = false;
+        char outside = false;
+
+        for( int k=0; k<4; k++ ) {
+            if( ids[k] > 0 ) {
+                if( getCategory( ids[k] ) != NULL ) {
+                    usesCategory = true;
+                    }
+                if( inInfo->mObjectIDs.getElementIndex( ids[k] ) == -1 ) {
+                    outside = true;
+                    }
+                }
+            }
+
+        if( usesCategory ) {
+            // bundles can't carry these yet, so they are never removed
+            continue;
+            }
+
+        ImportTransRow row;
+        row.kind = IMPORT_TRANS_REMOVE;
+        row.bundleIndex = -1;
+        row.outsideBundle = outside;
+        row.enabled =
+            ( findString( &( inInfo->mKeptRemovals ), stem.c_str() ) == -1 );
+        row.fileName = stringDuplicate( stem.c_str() );
+        row.text = makeTransText( inInfo, ids, suffix, false );
+
+        inInfo->mTransRows.push_back( row );
+        }
+    }
+
+
+
+void importUpdateTransRows( int inIndex ) {
+    ImportFileInfo *info = importGetFileInfo( inIndex );
+
+    if( info != NULL && info->mScanned ) {
+        updateTransRows( info );
+        }
+    }
+
+
+
+void importToggleTransRow( int inIndex, int inRow ) {
+    ImportFileInfo *info = importGetFileInfo( inIndex );
+
+    if( info == NULL || inRow < 0 || inRow >= info->mTransRows.size() ) {
+        return;
+        }
+
+    ImportTransRow *row = info->mTransRows.getElement( inRow );
+
+    if( row->kind == IMPORT_TRANS_REMOVE ) {
+        int kept = findString( &( info->mKeptRemovals ), row->fileName );
+
+        if( kept == -1 ) {
+            info->mKeptRemovals.push_back( stringDuplicate( row->fileName ) );
+            }
+        else {
+            delete [] info->mKeptRemovals.getElementDirect( kept );
+            info->mKeptRemovals.deleteElement( kept );
+            }
+        }
+    else if( row->kind == IMPORT_TRANS_NEW ||
+             row->kind == IMPORT_TRANS_DIFFERS ) {
+        int *enabled = info->mTransEnabled.getElement( row->bundleIndex );
+        *enabled = ! *enabled;
+        }
+
+    updateTransRows( info );
+    }
+
+
+
+// runs after the objects are written, while their new IDs are still known
+static void applyTransitions( ImportFileInfo *inInfo ) {
+    if( inInfo == NULL ) {
+        return;
+        }
+
+    File dir( NULL, "transitions" );
+    makeDirIfNeeded( &dir );
+
+    // removals were listed before the import changed anything
+    for( int i=0; i<inInfo->mTransRows.size(); i++ ) {
+        ImportTransRow *row = inInfo->mTransRows.getElement( i );
+
+        if( row->kind != IMPORT_TRANS_REMOVE || ! row->enabled ) {
+            continue;
+            }
+        char *fileName = autoSprintf( "%s.txt", row->fileName );
+
+        backupOneFile( "transitions", fileName );
+
+        File *file = dir.getChildFile( fileName );
+        file->remove();
+        delete file;
+        delete [] fileName;
+
+        importNumTransRemoved++;
+        importReportLines.push_back(
+            autoSprintf( "TRANS REMOVE  %s  %s", row->fileName, row->text ) );
+        }
+
+    for( int i=0; i<inInfo->mTransNames.size(); i++ ) {
+        const char *name = inInfo->mTransNames.getElementDirect( i );
+        const char *data = inInfo->mTransData.getElementDirect( i );
+
+        int ids[4];
+        const char *suffix;
+
+        if( ! parseTransName( name, &( ids[0] ), &( ids[1] ), &suffix ) ||
+            sscanf( data, "%d %d", &( ids[2] ), &( ids[3] ) ) != 2 ) {
+            importReportLines.push_back(
+                autoSprintf( "TRANS SKIP  %s  unreadable", name ) );
+            continue;
+            }
+        if( ! inInfo->mTransEnabled.getElementDirect( i ) ) {
+            importReportLines.push_back(
+                autoSprintf( "TRANS SKIP  %s", name ) );
+            continue;
+            }
+
+        int mapped[4];
+        char unresolved = false;
+
+        for( int k=0; k<4; k++ ) {
+            mapped[k] = resolveBundleID( inInfo, ids[k], true );
+
+            if( mapped[k] == TRANS_ID_UNRESOLVED ) {
+                unresolved = true;
+                }
+            }
+
+        char *remapped = NULL;
+
+        if( ! unresolved ) {
+            remapped = remapTransText( data, mapped[2], mapped[3] );
+            }
+        if( remapped == NULL ) {
+            importReportLines.push_back(
+                autoSprintf( "TRANS SKIP  %s  missing object", name ) );
+            continue;
+            }
+
+        char *newName = autoSprintf( "%d_%d%s", mapped[0], mapped[1], suffix );
+        char *fileName = autoSprintf( "%s.txt", newName );
+
+        char *local = readTransFile( newName );
+
+        if( local == NULL || ! isTransTextSame( local, remapped ) ) {
+            if( local != NULL ) {
+                backupOneFile( "transitions", fileName );
+                }
+            File *file = dir.getChildFile( fileName );
+            file->writeToFile( remapped );
+            delete file;
+
+            importNumTransWritten++;
+            importReportLines.push_back(
+                autoSprintf( "TRANS %s  %s => %s",
+                             local != NULL ? "REPLACE" : "ADD",
+                             name, newName ) );
+            }
+
+        if( local != NULL ) {
+            delete [] local;
+            }
+        delete [] fileName;
+        delete [] newName;
+        delete [] remapped;
+        }
+
+    if( importNumTransWritten > 0 || importNumTransRemoved > 0 ) {
+        File *cache = dir.getChildFile( "cache.fcz" );
+        cache->remove();
+        delete cache;
+        }
+    }
+
+
+
+int importGetNumTransWritten() {
+    return importNumTransWritten;
+    }
+
+
+
+int importGetNumTransRemoved() {
+    return importNumTransRemoved;
     }
 
 
@@ -2422,6 +3039,11 @@ void importStartFile( int inIndex, char inReplace ) {
 
     importReportLines.deallocateStringElements();
 
+    importCurrentInfo = info;
+    importNumTransWritten = 0;
+    importNumTransRemoved = 0;
+    updateTransRows( info );
+
     setSingleLoadFile( info );
 
     beginImportBackup( info );
@@ -2436,6 +3058,9 @@ float importStepFile() {
 
 
 void importFinishFile() {
+    applyTransitions( importCurrentInfo );
+    importCurrentInfo = NULL;
+
     finishImportBackup();
     clearImportState();
     }

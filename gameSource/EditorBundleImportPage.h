@@ -13,6 +13,9 @@
 
 // Lists the .oxz bundles waiting in import_add and import_replace.
 // Nothing is imported until the user asks for it.
+class ImportFileInfo;
+
+
 class EditorBundleImportPage : public GamePage, public ActionListener {
 
     public:
@@ -40,6 +43,10 @@ class EditorBundleImportPage : public GamePage, public ActionListener {
 
         TextButton mModeButton;
         TextButton mSkipIdenticalButton;
+        TextButton mTransButton;
+
+        // the list shows transitions instead of objects
+        char mShowTrans;
         TextButton mStartButton;
         TextButton mRemoveButton;
         TextButton mDeleteButton;
@@ -84,6 +91,9 @@ class EditorBundleImportPage : public GamePage, public ActionListener {
         
         // moves the object list by pages
         void scrollObjects( int inPages );
+        
+        // rows in the list being shown
+        int getListSize( ImportFileInfo *inInfo );
 
         void setMessage( const char *inMessage );
 

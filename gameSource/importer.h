@@ -42,6 +42,37 @@ void initModLoaderFinish();
 #define IMPORT_FLAG_NONE 0
 #define IMPORT_FLAG_NEW 1
 #define IMPORT_FLAG_REPLACE 2
+// only in the bundle because a transition uses it
+#define IMPORT_FLAG_REF 3
+
+
+// lines in the transition list of a bundle
+#define IMPORT_TRANS_NEW 0
+#define IMPORT_TRANS_IDENTICAL 1
+#define IMPORT_TRANS_DIFFERS 2
+// points at an object that won't be there after the import
+#define IMPORT_TRANS_UNRESOLVED 3
+// local transition of a replaced object that the bundle doesn't have
+#define IMPORT_TRANS_REMOVE 4
+
+
+typedef struct ImportTransRow {
+        int kind;
+
+        // false if the import leaves it alone
+        char enabled;
+
+        // index into the bundle's transitions, -1 for a removal
+        int bundleIndex;
+
+        // for a removal, true if it involves an object not in the bundle
+        char outsideBundle;
+
+        // file name without .txt
+        char *fileName;
+
+        char *text;
+    } ImportTransRow;
 
 
 // Import page support.
@@ -99,6 +130,20 @@ class ImportFileInfo {
 
         // IMPORT_FLAG_* for each object, from the bundle
         SimpleVector<int> mObjectFlags;
+
+        // true if the exporter collected transitions, only then are local
+        // ones removed
+        char mHasTransitions;
+
+        // from the bundle, name without .txt and file text
+        SimpleVector<char*> mTransNames;
+        SimpleVector<char*> mTransData;
+        SimpleVector<int> mTransEnabled;
+
+        // removals the user chose to keep
+        SimpleVector<char*> mKeptRemovals;
+
+        SimpleVector<ImportTransRow> mTransRows;
     };
 
 
@@ -132,6 +177,15 @@ void importSetAllActions( int inIndex, char inReplace );
 
 
 // lines about what the last import did, such as "ADD  30 => 6040  Name"
+// rows depend on the object actions, so call this after changing them
+void importUpdateTransRows( int inIndex );
+void importToggleTransRow( int inIndex, int inRow );
+
+// from the last import
+int importGetNumTransWritten();
+int importGetNumTransRemoved();
+
+
 int importGetNumReportLines();
 const char *importGetReportLine( int inIndex );
 

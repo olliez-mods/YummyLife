@@ -1,4 +1,6 @@
 #include <set>
+#include <string>
+#include <vector>
 
 #include "minorGems/util/SimpleVector.h"
 #include "minorGems/util/stringUtils.h"
@@ -14,6 +16,8 @@
 #include "spriteBank.h"
 #include "animationBank.h"
 #include "importer.h"
+#include "transitionBank.h"
+#include "categoryBank.h"
 
 
 
@@ -21,6 +25,250 @@ static SimpleVector<int> currentBundleObjectIDs;
 
 // objects that replace the receiver's object with the same ID
 static std::set<int> replaceObjectIDs;
+
+
+
+// the transitions that go with the export, found by scanning the
+// transitions folder, since the bank doesn't remember file names
+typedef struct ExportTransFile {
+        int actor;
+        int target;
+        char lastUseActor;
+        char lastUseTarget;
+        int contFlag;
+
+        // file name without .txt
+        std::string name;
+    } ExportTransFile;
+
+static std::vector<ExportTransFile> allTransFiles;
+
+static std::vector<std::string> exportTransNames;
+static SimpleVector<int> refObjectIDs;
+static int numCategoryTransLeftOut = 0;
+static char exportExtrasDirty = true;
+
+
+
+static void loadTransFileIndex() {
+    allTransFiles.clear();
+
+    File dir( NULL, "transitions" );
+
+    if( ! dir.exists() || ! dir.isDirectory() ) {
+        return;
+        }
+
+    int numFiles = 0;
+    File **files = dir.getChildFiles( &numFiles );
+
+    for( int i=0; i<numFiles; i++ ) {
+        char *fileName = files[i]->getFileName();
+        int length = (int)strlen( fileName );
+
+        int actor = 0;
+        int target = -2;
+
+        if( length > 4 && strcmp( &( fileName[ length - 4 ] ), ".txt" ) == 0 &&
+            sscanf( fileName, "%d_%d", &actor, &target ) == 2 ) {
+
+            ExportTransFile f;
+            f.actor = actor;
+            f.target = target;
+            f.lastUseActor = ( strstr( fileName, "_LA" ) != NULL );
+            f.lastUseTarget = ( strstr( fileName, "_LT" ) != NULL ||
+                                strstr( fileName, "_L." ) != NULL );
+
+            f.contFlag = 0;
+
+            // same rules the transition bank uses
+            if( strstr( fileName, "_CONT" ) != NULL ) {
+                if( strstr( fileName, "_CONTF" ) != NULL ) f.contFlag = 1;
+                else if( strstr( fileName, "_CONTL" ) != NULL ) f.contFlag = 2;
+                else if( strstr( fileName, "_CONTS" ) != NULL ) f.contFlag = 3;
+                else f.contFlag = 4;
+                }
+
+            fileName[ length - 4 ] = '\0';
+            f.name = fileName;
+
+            allTransFiles.push_back( f );
+            }
+
+        delete [] fileName;
+        delete files[i];
+        }
+    delete [] files;
+    }
+
+
+
+static void updateExportExtras() {
+    if( ! exportExtrasDirty ) {
+        return;
+        }
+    exportExtrasDirty = false;
+
+    refObjectIDs.deleteAll();
+    exportTransNames.clear();
+    numCategoryTransLeftOut = 0;
+
+    if( currentBundleObjectIDs.size() == 0 ) {
+        return;
+        }
+
+    loadTransFileIndex();
+
+    std::set<int> chosen;
+
+    for( int i=0; i<currentBundleObjectIDs.size(); i++ ) {
+        int id = currentBundleObjectIDs.getElementDirect( i );
+
+        // anything that uses the object as actor or target
+        for( size_t f=0; f<allTransFiles.size(); f++ ) {
+            if( allTransFiles[f].actor == id || allTransFiles[f].target == id ) {
+                chosen.insert( (int)f );
+                }
+            }
+
+        // and anything that produces it
+        SimpleVector<TransRecord*> *produces = getAllProduces( id );
+
+        if( produces != NULL ) {
+            for( int p=0; p<produces->size(); p++ ) {
+                TransRecord *r = produces->getElementDirect( p );
+
+                for( size_t f=0; f<allTransFiles.size(); f++ ) {
+                    ExportTransFile *file = &( allTransFiles[f] );
+
+                    if( file->actor == r->actor && file->target == r->target &&
+                        file->lastUseActor == r->lastUseActor &&
+                        file->lastUseTarget == r->lastUseTarget &&
+                        file->contFlag == r->contTransFlag ) {
+                        chosen.insert( (int)f );
+                        }
+                    }
+                }
+            }
+        }
+
+    File dir( NULL, "transitions" );
+
+    std::set<std::string> sortedNames;
+    std::set<int> refSet;
+
+    for( std::set<int>::iterator it = chosen.begin(); it != chosen.end();
+         it++ ) {
+        ExportTransFile *f = &( allTransFiles[ *it ] );
+
+        char *fileName = autoSprintf( "%s.txt", f->name.c_str() );
+        File *file = dir.getChildFile( fileName );
+        delete [] fileName;
+
+        char *text = NULL;
+
+        if( file->exists() ) {
+            text = file->readFileContents();
+            }
+        delete file;
+
+        if( text == NULL ) {
+            continue;
+            }
+
+        int newActor = 0;
+        int newTarget = 0;
+        sscanf( text, "%d %d", &newActor, &newTarget );
+        delete [] text;
+
+        int ids[4] = { f->actor, f->target, newActor, newTarget };
+
+        char usesCategory = false;
+
+        for( int k=0; k<4; k++ ) {
+            if( ids[k] > 0 && getCategory( ids[k] ) != NULL ) {
+                usesCategory = true;
+                }
+            }
+
+        if( usesCategory ) {
+            // categories aren't exported yet
+            numCategoryTransLeftOut++;
+            continue;
+            }
+
+        sortedNames.insert( f->name );
+
+        for( int k=0; k<4; k++ ) {
+            if( ids[k] > 0 &&
+                currentBundleObjectIDs.getElementIndex( ids[k] ) == -1 ) {
+
+                ObjectRecord *o = getObject( ids[k], true );
+
+                if( o != NULL && ! o->isUseDummy ) {
+                    refSet.insert( ids[k] );
+                    }
+                }
+            }
+        }
+
+    for( std::set<std::string>::iterator it = sortedNames.begin();
+         it != sortedNames.end(); it++ ) {
+        exportTransNames.push_back( *it );
+        }
+    for( std::set<int>::iterator it = refSet.begin(); it != refSet.end();
+         it++ ) {
+        refObjectIDs.push_back( *it );
+        }
+    }
+
+
+
+SimpleVector<int> *getExportReferenceObjects() {
+    updateExportExtras();
+    return &refObjectIDs;
+    }
+
+
+
+int getExportTransitionCount() {
+    updateExportExtras();
+    return (int)exportTransNames.size();
+    }
+
+
+
+int getExportCategoryTransitionsLeftOut() {
+    updateExportExtras();
+    return numCategoryTransLeftOut;
+    }
+
+
+
+void getFullExportList( SimpleVector<int> *outList ) {
+    updateExportExtras();
+
+    std::set<int> all;
+
+    for( int i=0; i<currentBundleObjectIDs.size(); i++ ) {
+        all.insert( currentBundleObjectIDs.getElementDirect( i ) );
+        }
+    for( int i=0; i<refObjectIDs.size(); i++ ) {
+        all.insert( refObjectIDs.getElementDirect( i ) );
+        }
+
+    outList->deleteAll();
+
+    for( std::set<int>::iterator it = all.begin(); it != all.end(); it++ ) {
+        outList->push_back( *it );
+        }
+    }
+
+
+
+void refreshExportExtras() {
+    exportExtrasDirty = true;
+    }
 
 
 
@@ -83,6 +331,7 @@ void addExportObject( int inObjectID ) {
     if( ! doesExportContain( inObjectID ) ) {
         currentBundleObjectIDs.push_back( inObjectID );
         sortBundleList();
+        exportExtrasDirty = true;
         }
     }
 
@@ -91,6 +340,7 @@ void addExportObject( int inObjectID ) {
 void removeExportObject( int inObjectID ) {
     currentBundleObjectIDs.deleteElementEqualTo( inObjectID );
     replaceObjectIDs.erase( inObjectID );
+    exportExtrasDirty = true;
     // sorting maintained on removal
     }
 
@@ -99,6 +349,7 @@ void removeExportObject( int inObjectID ) {
 void clearExportBundle() {
     currentBundleObjectIDs.deleteAll();
     replaceObjectIDs.clear();
+    exportExtrasDirty = true;
     }
 
 
@@ -222,7 +473,12 @@ char *getObjectIDListHash( SimpleVector<int> *inIDList ) {
 // hash the same regardless of order in which objects are added
 // since list is maintained in sorted order always.
 char *getCurrentBundleHash() {
-    return getObjectIDListHash( getCurrentExportList() );
+    // reference objects are in the bundle too, and the importer checks
+    // the hash against every object it finds
+    SimpleVector<int> fullList;
+    getFullExportList( &fullList );
+
+    return getObjectIDListHash( &fullList );
     }
 
 
@@ -285,7 +541,13 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
     
     sortBundleList();
 
-    
+    // make sure the transitions and reference objects are current
+    refreshExportExtras();
+
+    SimpleVector<int> fullList;
+    getFullExportList( &fullList );
+
+
     char *hash = getCurrentBundleHash();
 
     
@@ -332,7 +594,8 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
     char *metaBody = autoSprintf( "generator=YummyLife\n"
                                   "formatVersion=%d\n"
                                   "title=%s\n"
-                                  "description=%s\n",
+                                  "description=%s\n"
+                                  "transitions=1\n",
                                   YUMMY_EXPORT_FORMAT_VERSION,
                                   metaTitle, metaDescription );
     delete [] metaTitle;
@@ -363,9 +626,9 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
     SimpleVector<AnimationRecord *> animations;
 
     
-    for( int i=0; i < currentBundleObjectIDs.size(); i++ ) {
-        int objectID = currentBundleObjectIDs.getElementDirect( i );
-        
+    for( int i=0; i < fullList.size(); i++ ) {
+        int objectID = fullList.getElementDirect( i );
+
         ObjectRecord *o = getObject( objectID );
 
         if( o == NULL ) {
@@ -701,8 +964,10 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
     
 
     // next output the objects
-    for( int i=0; i < currentBundleObjectIDs.size(); i++ ) {
-        int objectID = currentBundleObjectIDs.getElementDirect( i );
+    int numObjectsWritten = 0;
+
+    for( int i=0; i < fullList.size(); i++ ) {
+        int objectID = fullList.getElementDirect( i );
 
         char *objectFileName = autoSprintf( "%d.txt", objectID );
             
@@ -744,10 +1009,20 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
         delete [] objectTextData;
         
         // the mode goes before the size, which has to stay the last field
+        const char *modeName = "new";
+
+        if( refObjectIDs.getElementIndex( objectID ) != -1 ) {
+            // only used by the transitions, not part of what was exported
+            modeName = "ref";
+            }
+        else if( isExportObjectReplace( objectID ) ) {
+            modeName = "replace";
+            }
+
         fprintf( outFILE, "object %d mode=%s %d#%s",
-                 objectID,
-                 isExportObjectReplace( objectID ) ? "replace" : "new",
+                 objectID, modeName,
                  (int)strlen( cleanedObjectTextData ), cleanedObjectTextData );
+        numObjectsWritten++;
         
         delete [] cleanedObjectTextData;    
         }
@@ -758,6 +1033,40 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
     // we assembled list of animations earlier, when working on sounds
     for( int a=0; a<animations.size(); a++ ) {
         writeAnimRecordToFile( outFILE, animations.getElementDirect( a ) );
+        }
+
+
+    // then the transitions, importers that don't know them skip them
+    int numTransWritten = 0;
+    File transFolder( NULL, "transitions" );
+
+    for( size_t tr=0; tr<exportTransNames.size(); tr++ ) {
+        char *transFileName = autoSprintf( "%s.txt",
+                                           exportTransNames[tr].c_str() );
+        File *transFile = transFolder.getChildFile( transFileName );
+        delete [] transFileName;
+
+        char *transText = NULL;
+
+        if( transFile->exists() ) {
+            transText = transFile->readFileContents();
+            }
+        delete transFile;
+
+        if( transText == NULL ) {
+            continue;
+            }
+
+        char transFound;
+        char *cleanedTransText =
+            replaceAll( transText, "\r\n", "\n", &transFound );
+        delete [] transText;
+
+        fprintf( outFILE, "trans %s %d#%s", exportTransNames[tr].c_str(),
+                 (int)strlen( cleanedTransText ), cleanedTransText );
+
+        delete [] cleanedTransText;
+        numTransWritten++;
         }
     
     
@@ -840,11 +1149,13 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
     // total number of blocks in the zipped bundle
     int totalBlockCount =
         1 + uniqueSpriteIDs.size() + uniqueSoundIDs.size() +
-        currentBundleObjectIDs.size() + animations.size();
+        numObjectsWritten + animations.size() + numTransWritten;
 
-    printf( "Export has %d sprites, %d sounds, %d objects, and %d animations\n",
+    printf( "Export has %d sprites, %d sounds, %d objects (%d only needed by "
+            "transitions), %d animations, and %d transitions\n",
             uniqueSpriteIDs.size(), uniqueSoundIDs.size(),
-            currentBundleObjectIDs.size(), animations.size() );
+            numObjectsWritten, refObjectIDs.size(), animations.size(),
+            numTransWritten );
 
     char *header = autoSprintf( "%d %d#", totalBlockCount, inLength );
     

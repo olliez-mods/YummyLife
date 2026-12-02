@@ -154,6 +154,22 @@ mode=replace means the object replaces the receiver's object with the same ID.
 mode=new means it is added as a new object.  Importers that don't know the mode
 ignore it.  Without a mode, the import_add or import_replace folder decides.
 
+mode=ref marks an object that is only in the bundle because a transition uses
+it.  It is added if the receiver doesn't have it, and never overwrites by
+default.
+
+
+YummyLife transition blocks follow the animations.  The name is the file name
+in the transitions folder without .txt, and the data is the file's text:
+
+trans 30_31_LA 42#
+
+IDs are the exporter's, and the importer maps them.  A meta block line of
+transitions=1 says that the bundle carries all transitions that use its
+exported objects, so for objects that are replaced, local transitions that
+aren't in the bundle are removed.  Transitions involving categories are not
+exported, and never removed.
+
 
 The # sign is followed by raw TXT file data for the object.  Note that newlines
 are represented by LF and *NOT* CRLF.  This may differ from how these files
