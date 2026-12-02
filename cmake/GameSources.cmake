@@ -154,6 +154,7 @@ set(EDITOR_SOURCE_FILES
     gameSource/emotion.cpp
     gameSource/exporter.cpp
     gameSource/EditorExportPage.cpp
+    gameSource/EditorBundleImportPage.cpp
     gameSource/importer.cpp
     gameSource/settingsToggle.cpp
     minorGems/graphics/converters/PNGImageConverter.cpp

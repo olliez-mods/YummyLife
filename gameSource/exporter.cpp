@@ -1,3 +1,5 @@
+#include <set>
+
 #include "minorGems/util/SimpleVector.h"
 #include "minorGems/util/stringUtils.h"
 #include "minorGems/util/SettingsManager.h"
@@ -11,10 +13,14 @@
 #include "objectBank.h"
 #include "spriteBank.h"
 #include "animationBank.h"
+#include "importer.h"
 
 
 
 static SimpleVector<int> currentBundleObjectIDs;
+
+// objects that replace the receiver's object with the same ID
+static std::set<int> replaceObjectIDs;
 
 
 
@@ -48,6 +54,23 @@ static void sortBundleList() {
 
 
 
+void setExportObjectReplace( int inObjectID, char inReplace ) {
+    if( inReplace ) {
+        replaceObjectIDs.insert( inObjectID );
+        }
+    else {
+        replaceObjectIDs.erase( inObjectID );
+        }
+    }
+
+
+
+char isExportObjectReplace( int inObjectID ) {
+    return replaceObjectIDs.count( inObjectID ) > 0;
+    }
+
+
+
 char doesExportContain( int inObjectID ) {
     if( currentBundleObjectIDs.getElementIndex( inObjectID ) == -1 ) {
         return false;
@@ -67,6 +90,7 @@ void addExportObject( int inObjectID ) {
 
 void removeExportObject( int inObjectID ) {
     currentBundleObjectIDs.deleteElementEqualTo( inObjectID );
+    replaceObjectIDs.erase( inObjectID );
     // sorting maintained on removal
     }
 
@@ -74,6 +98,7 @@ void removeExportObject( int inObjectID ) {
 
 void clearExportBundle() {
     currentBundleObjectIDs.deleteAll();
+    replaceObjectIDs.clear();
     }
 
 
@@ -205,7 +230,38 @@ char *getCurrentBundleHash() {
 
 
 
-char finalizeExportBundle( const char *inExportName ) {
+// letters, digits, - and _ only, so the title is safe in a file name
+static char *makeSafeFileTitle( const char *inTitle ) {
+    char *safe = stringDuplicate( inTitle );
+
+    for( int i=0; safe[i] != '\0'; i++ ) {
+        char c = safe[i];
+
+        if( ! ( ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) ||
+                ( c >= '0' && c <= '9' ) || c == '-' || c == '_' ) ) {
+            safe[i] = '_';
+            }
+        }
+    return safe;
+    }
+
+
+
+// single-line text for the meta block
+static char *makeSingleLine( const char *inText ) {
+    char *line = stringDuplicate( inText );
+
+    for( int i=0; line[i] != '\0'; i++ ) {
+        if( line[i] == '\n' || line[i] == '\r' ) {
+            line[i] = ' ';
+            }
+        }
+    return line;
+    }
+
+
+
+char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
     
     if( currentBundleObjectIDs.size() == 0 ) {
         printf( "Export failed:  current bundle object list is empty.\n" );
@@ -233,9 +289,13 @@ char finalizeExportBundle( const char *inExportName ) {
     char *hash = getCurrentBundleHash();
 
     
-    char *oxpFileName = autoSprintf( "%s_%d_%s.oxp", inExportName, 
+    char *safeTitle = makeSafeFileTitle( inTitle );
+
+    char *oxpFileName = autoSprintf( "%s_%d_%s.oxp", safeTitle, 
                                   currentBundleObjectIDs.size(),
                                   hash );
+
+    delete [] safeTitle;
     
     delete [] hash;
 
@@ -265,7 +325,25 @@ char finalizeExportBundle( const char *inExportName ) {
 
 
 
-    // first thing in file is full export of all sprites
+    // meta block comes first, importers that don't know it skip it
+    char *metaTitle = makeSingleLine( inTitle );
+    char *metaDescription = makeSingleLine( inDescription );
+
+    char *metaBody = autoSprintf( "generator=YummyLife\n"
+                                  "formatVersion=%d\n"
+                                  "title=%s\n"
+                                  "description=%s\n",
+                                  YUMMY_EXPORT_FORMAT_VERSION,
+                                  metaTitle, metaDescription );
+    delete [] metaTitle;
+    delete [] metaDescription;
+
+    fprintf( outFILE, "meta %d#%s", (int)strlen( metaBody ), metaBody );
+
+    delete [] metaBody;
+
+
+    // next is full export of all sprites
     // but first, get list of unique sprite IDs
     // don't repeat data if same sprite occurs multiple times in object
     
@@ -665,8 +743,10 @@ char finalizeExportBundle( const char *inExportName ) {
         
         delete [] objectTextData;
         
-        fprintf( outFILE, "object %d %d#%s",
+        // the mode goes before the size, which has to stay the last field
+        fprintf( outFILE, "object %d mode=%s %d#%s",
                  objectID,
+                 isExportObjectReplace( objectID ) ? "replace" : "new",
                  (int)strlen( cleanedObjectTextData ), cleanedObjectTextData );
         
         delete [] cleanedObjectTextData;    
@@ -759,7 +839,7 @@ char finalizeExportBundle( const char *inExportName ) {
     
     // total number of blocks in the zipped bundle
     int totalBlockCount =
-        uniqueSpriteIDs.size() + uniqueSoundIDs.size() +
+        1 + uniqueSpriteIDs.size() + uniqueSoundIDs.size() +
         currentBundleObjectIDs.size() + animations.size();
 
     printf( "Export has %d sprites, %d sounds, %d objects, and %d animations\n",

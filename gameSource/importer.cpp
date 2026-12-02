@@ -1,3 +1,7 @@
+#include <set>
+#include <string>
+#include <time.h>
+
 #include "minorGems/util/SimpleVector.h"
 
 #include "minorGems/io/file/File.h"
@@ -7,6 +11,7 @@
 
 
 #include "exporter.h"
+#include "importer.h"
 
 #include "spriteBank.h"
 #include "soundBank.h"
@@ -60,6 +65,30 @@ static SimpleVector<IDMapEntry> soundIDMap;
 // we remap each object to a new ID (not replacing existing IDs)
 // so we need to remap our animations which load later
 static SimpleVector<IDMapEntry> objectIDMap;
+
+
+static char importReplaceMode = false;
+
+// bundle object ID -> IMPORT_ACTION_*, for the file being imported
+static SimpleVector<int> importActionIDs;
+static SimpleVector<int> importActionValues;
+
+static SimpleVector<char*> importReportLines;
+
+static char *readObjectName( unsigned char *inData, int inLength );
+
+
+static int getImportAction( int inBundleObjectID ) {
+    for( int i=0; i<importActionIDs.size(); i++ ) {
+        if( importActionIDs.getElementDirect( i ) == inBundleObjectID ) {
+            return importActionValues.getElementDirect( i );
+            }
+        }
+    if( importReplaceMode ) {
+        return IMPORT_ACTION_REPLACE;
+        }
+    return IMPORT_ACTION_ADD;
+    }
 
 
 
@@ -239,17 +268,6 @@ static int initLoaderStartInternal( const char *inDirName ) {
 int initModLoaderStart() {
     return initLoaderStartInternal( "mods" );
     }
-
-
-int initImportAddStart() {
-    return initLoaderStartInternal( "import_add" );
-    }
-
-
-int initImportReplaceStart() {
-    return initLoaderStartInternal( "import_replace" );
-    }
-
 
 
 // inText destroyed by this call
@@ -840,9 +858,18 @@ static float initLoaderStepInternal( char inSaveIntoDataDirs = false,
             
             sscanf( currentHeader, "%99s %d", blockType, &id );
             
-            if( id > -1 ) {
+            if( id > -1 && inSaveIntoDataDirs &&
+                getImportAction( id ) == IMPORT_ACTION_SKIP ) {
+
+                char *skipName =
+                    readObjectName( currentDataBlock, currentDataLength );
+                importReportLines.push_back(
+                    autoSprintf( "SKIP  %d  %s", id, skipName ) );
+                delete [] skipName;
+                }
+            else if( id > -1 ) {
                 // header at least contained an ID
-                
+
                 if( inSaveIntoDataDirs ) {
                     // copy data block into a string for parsing
                     char *objectString = new char[ currentDataLength + 1 ];
@@ -931,8 +958,8 @@ static float initLoaderStepInternal( char inSaveIntoDataDirs = false,
                             }
 
                         int idToWrite = id;
-                
-                        if( ! inReplaceObjects ) {
+
+                        if( getImportAction( id ) != IMPORT_ACTION_REPLACE ) {
                             idToWrite = nextObjectNumber;
 
                             // report each remapping
@@ -1007,6 +1034,27 @@ static float initLoaderStepInternal( char inSaveIntoDataDirs = false,
                             IDMapEntry e = { id, idToWrite };
                             objectIDMap.push_back( e );
                             }
+
+                        char *reportName =
+                            readObjectName( currentDataBlock,
+                                            currentDataLength );
+
+                        if( id != idToWrite ) {
+                            importReportLines.push_back(
+                                autoSprintf( "ADD  %d => %d  %s",
+                                             id, idToWrite, reportName ) );
+                            }
+                        else if( getImportAction( id ) ==
+                                 IMPORT_ACTION_REPLACE ) {
+                            importReportLines.push_back(
+                                autoSprintf( "REPLACE  %d  %s",
+                                             id, reportName ) );
+                            }
+                        else {
+                            importReportLines.push_back(
+                                autoSprintf( "ADD  %d  %s", id, reportName ) );
+                            }
+                        delete [] reportName;
                         }
                     
                     delete [] newObjectString;
@@ -1399,64 +1447,6 @@ float initModLoaderStep() {
 
 
 
-float initImportAddStep() {
-    return initLoaderStepInternal( true, false );
-    }
-
-
-
-float initImportReplaceStep() {
-    return initLoaderStepInternal( true, true );
-    }
-
-
-
-
-static void importCleanup( const char *inDirName ) {
-
-    File loadDir( NULL, inDirName );    
-    
-    if( ! loadDir.exists() || 
-        ! loadDir.isDirectory() ) {
-        return;
-        }
-    
-    File destDir( NULL, "imported" );    
-    
-    if( ! destDir.exists() ) {
-        destDir.makeDirectory();
-        }
-    
-    if( ! destDir.exists() ||
-        ! destDir.isDirectory() ) {
-        return;
-        }
-    
-    int numFiles = 0;
-    File **files = loadDir.getChildFiles( &numFiles );
-    
-    for( int i=0; i<numFiles; i++ ) {
-        
-        char *name = files[i]->getFileName();
-        
-        File *destFile = destDir.getChildFile( name );
-
-        delete [] name;
-
-        files[i]->copy( destFile );
-        
-        delete destFile;
-
-        files[i]->remove();
-
-        delete files[i];
-        }
-    delete [] files;
-    }
-
-
-
-
 static void initLoaderFinishInternal() {
     for( int i=0; i< loadFileList.size(); i++ ) {
         delete loadFileList.getElementDirect( i );
@@ -1478,24 +1468,1047 @@ void initModLoaderFinish() {
 
 
 
-void initImportAddFinish() {
-    // move all files from 'import_add' into 'imported'
-    importCleanup( "import_add" );    
-    initLoaderFinishInternal();
+ImportFileInfo::ImportFileInfo( const char *inDirName,
+                                const char *inFileName,
+                                char inFolderIsReplace )
+        : mDirName( stringDuplicate( inDirName ) ),
+          mFileName( stringDuplicate( inFileName ) ),
+          mFolderIsReplace( inFolderIsReplace ),
+          mScanned( false ),
+          mTitle( NULL ), mDescription( NULL ), mFormatVersion( 0 ),
+          mNumBlocks( 0 ),
+          mNumSprites( 0 ), mNumSpritesPresent( 0 ),
+          mNumSounds( 0 ), mNumSoundsPresent( 0 ),
+          mNumAnimations( 0 ) {
     }
 
 
 
-void initImportReplaceFinish() {
-    // move all files from 'import_replace' into 'imported'
-    importCleanup( "import_replace" );
-    initLoaderFinishInternal();
+ImportFileInfo::~ImportFileInfo() {
+    delete [] mDirName;
+    delete [] mFileName;
+
+    if( mTitle != NULL ) {
+        delete [] mTitle;
+        }
+    if( mDescription != NULL ) {
+        delete [] mDescription;
+        }
+    mObjectNames.deallocateStringElements();
+    mLocalNames.deallocateStringElements();
+    }
+
+
+
+static SimpleVector<ImportFileInfo*> importFileInfos;
+
+
+
+static File *getImportFile( ImportFileInfo *inInfo ) {
+    File dir( NULL, inInfo->mDirName );
+
+    return dir.getChildFile( inInfo->mFileName );
+    }
+
+
+
+static void readMetaBlock( ImportFileInfo *inInfo,
+                           unsigned char *inData, int inLength ) {
+    char *text = new char[ inLength + 1 ];
+    memcpy( text, inData, inLength );
+    text[ inLength ] = '\0';
+
+    int numLines = 0;
+    char **lines = split( text, "\n", &numLines );
+
+    delete [] text;
+
+    for( int i=0; i<numLines; i++ ) {
+        if( strstr( lines[i], "title=" ) == lines[i] ) {
+            inInfo->mTitle = stringDuplicate( &( lines[i][6] ) );
+            }
+        else if( strstr( lines[i], "description=" ) == lines[i] ) {
+            inInfo->mDescription = stringDuplicate( &( lines[i][12] ) );
+            }
+        else if( strstr( lines[i], "formatVersion=" ) == lines[i] ) {
+            sscanf( &( lines[i][14] ), "%d", &( inInfo->mFormatVersion ) );
+            }
+        delete [] lines[i];
+        }
+    delete [] lines;
+    }
+
+
+
+// object text is "id=N" then the description on the next line
+static char *readObjectName( unsigned char *inData, int inLength ) {
+    int pos = 0;
+
+    while( pos < inLength && inData[pos] != '\n' ) {
+        pos++;
+        }
+    pos++;
+
+    int start = pos;
+
+    while( pos < inLength && inData[pos] != '\n' ) {
+        pos++;
+        }
+
+    if( start >= inLength ) {
+        return stringDuplicate( "" );
+        }
+
+    char *name = new char[ pos - start + 1 ];
+    memcpy( name, &( inData[start] ), pos - start );
+    name[ pos - start ] = '\0';
+
+    return name;
+    }
+
+
+
+static void clearImportState() {
+    for( int i=0; i< loadFileList.size(); i++ ) {
+        delete loadFileList.getElementDirect( i );
+        }
+    loadFileList.deleteAll();
+
+    freeScannedData();
+
+    spriteIDMap.deleteAll();
+    soundIDMap.deleteAll();
+    objectIDMap.deleteAll();
+
+    currentLoadFileIndex = 0;
+    currentLoadScanned = false;
+    }
+
+
+
+static void setSingleLoadFile( ImportFileInfo *inInfo ) {
+    clearImportState();
+
+    loadFileList.push_back( getImportFile( inInfo ) );
+
+    totalNumLoadBlocksToScan = inInfo->mNumBlocks;
+
+    if( totalNumLoadBlocksToScan < 1 ) {
+        totalNumLoadBlocksToScan = 1;
+        }
+    totalNumLoadBlocksScannedSoFar = 0;
+    }
+
+
+
+// removes carriage returns so line endings don't matter
+static void stripCarriageReturns( char *inText ) {
+    int out = 0;
+
+    for( int i=0; inText[i] != '\0'; i++ ) {
+        if( inText[i] != '\r' ) {
+            inText[out] = inText[i];
+            out++;
+            }
+        }
+    inText[out] = '\0';
+    }
+
+
+
+// true if the bundle's object, with its sprite and sound IDs mapped to the
+// live banks, is the same text as the live object with that ID
+// needs spriteIDMap and soundIDMap filled in from the bundle first
+static char isObjectIdenticalToLocal( int inID, unsigned char *inData,
+                                      int inLength ) {
+    File dir( NULL, "objects" );
+
+    char *fileName = autoSprintf( "%d.txt", inID );
+    File *file = dir.getChildFile( fileName );
+    delete [] fileName;
+
+    char *localText = NULL;
+
+    if( file->exists() ) {
+        localText = file->readFileContents();
+        }
+    delete file;
+
+    if( localText == NULL ) {
+        return false;
+        }
+
+    char *text = new char[ inLength + 1 ];
+    memcpy( text, inData, inLength );
+    text[ inLength ] = '\0';
+
+    int numLines = 0;
+    char **lines = split( text, "\n", &numLines );
+
+    delete [] text;
+
+    for( int i=0; i<numLines; i++ ) {
+        char *line = lines[i];
+
+        if( strstr( line, "sounds=" ) == line ) {
+            int numParts = 0;
+            char **parts = split( &( line[7] ), ",", &numParts );
+
+            for( int j=0; j<numParts; j++ ) {
+                char *newPart = remapSounds( parts[j] );
+                delete [] parts[j];
+                parts[j] = newPart;
+                }
+
+            char *joined = join( parts, numParts, "," );
+
+            for( int j=0; j<numParts; j++ ) {
+                delete [] parts[j];
+                }
+            delete [] parts;
+
+            delete [] lines[i];
+            lines[i] = autoSprintf( "sounds=%s", joined );
+            delete [] joined;
+            }
+        else if( strstr( line, "spriteID=" ) == line ) {
+            int scannedID = -1;
+            sscanf( line, "spriteID=%d", &scannedID );
+
+            if( scannedID != -1 ) {
+                int mappedID = applyMap( &spriteIDMap, scannedID );
+
+                delete [] lines[i];
+                lines[i] = autoSprintf( "spriteID=%d", mappedID );
+                }
+            }
+        }
+
+    char *remapped = join( lines, numLines, "\n" );
+
+    for( int i=0; i<numLines; i++ ) {
+        delete [] lines[i];
+        }
+    delete [] lines;
+
+    stripCarriageReturns( remapped );
+    stripCarriageReturns( localText );
+
+    char same = ( strcmp( remapped, localText ) == 0 );
+
+    delete [] remapped;
+    delete [] localText;
+
+    return same;
+    }
+
+
+
+// scans the file (decompress, hash check) without applying anything
+static void previewImportFile( ImportFileInfo *inInfo ) {
+    File *file = getImportFile( inInfo );
+    char *path = file->getFullFileName();
+    delete file;
+
+    FILE *f = fopen( path, "rb" );
+    delete [] path;
+
+    if( f != NULL ) {
+        int blocks = 0;
+
+        if( fscanf( f, "%d", &blocks ) == 1 ) {
+            inInfo->mNumBlocks = blocks;
+            }
+        fclose( f );
+        }
+
+    setSingleLoadFile( inInfo );
+
+    initLoaderStepInternal( false, false );
+
+    if( currentLoadScanned ) {
+        inInfo->mScanned = true;
+
+        for( int i=0; i<scannedLoadBlockHeaders.size(); i++ ) {
+            char *header = scannedLoadBlockHeaders.getElementDirect( i );
+            int length = scannedLoadDataBlockLengths.getElementDirect( i );
+            unsigned char *data = scannedLoadDataBlocks.getElementDirect( i );
+
+            if( strstr( header, "meta " ) == header ) {
+                readMetaBlock( inInfo, data, length );
+                }
+            else if( strstr( header, "sprite " ) == header ) {
+                inInfo->mNumSprites++;
+
+                int id, mult, ax, ay;
+                char tag[100];
+
+                if( sscanf( header, "sprite %d %99s %d %d %d",
+                            &id, tag, &mult, &ax, &ay ) == 5 ) {
+                    char found = false;
+                    char *realTag = replaceAll( tag, "_HASH_", "#", &found );
+
+                    int bankID = doesSpriteRecordExist( length, data, realTag,
+                                                        mult, ax, ay );
+
+                    if( bankID != -1 ) {
+                        inInfo->mNumSpritesPresent++;
+
+                        IDMapEntry e = { id, bankID };
+                        spriteIDMap.push_back( e );
+                        }
+                    delete [] realTag;
+                    }
+                }
+            else if( strstr( header, "sound " ) == header ) {
+                inInfo->mNumSounds++;
+
+                int id = -1;
+                sscanf( header, "sound %d", &id );
+
+                int bankID = doesSoundRecordExist( length, data );
+
+                if( bankID != -1 ) {
+                    inInfo->mNumSoundsPresent++;
+
+                    IDMapEntry e = { id, bankID };
+                    soundIDMap.push_back( e );
+                    }
+                }
+            else if( strstr( header, "object " ) == header ) {
+                int id = -1;
+                sscanf( header, "object %d", &id );
+
+                inInfo->mObjectIDs.push_back( id );
+                inInfo->mObjectNames.push_back(
+                    readObjectName( data, length ) );
+
+                int flag = IMPORT_FLAG_NONE;
+
+                if( strstr( header, " mode=replace " ) != NULL ) {
+                    flag = IMPORT_FLAG_REPLACE;
+                    }
+                else if( strstr( header, " mode=new " ) != NULL ) {
+                    flag = IMPORT_FLAG_NEW;
+                    }
+                inInfo->mObjectFlags.push_back( flag );
+
+                // filled in below, once all the sprites and sounds are known
+                inInfo->mLocalNames.push_back( stringDuplicate( "" ) );
+                inInfo->mObjectStates.push_back( IMPORT_STATE_NEW );
+                inInfo->mObjectActions.push_back( IMPORT_ACTION_ADD );
+                inInfo->mObjectDefaultActions.push_back( IMPORT_ACTION_ADD );
+                }
+            else if( strstr( header, "anim " ) == header ) {
+                inInfo->mNumAnimations++;
+                }
+            }
+
+        // second pass, now that the sprite and sound maps are complete
+        int objectIndex = 0;
+
+        for( int i=0; i<scannedLoadBlockHeaders.size(); i++ ) {
+            char *header = scannedLoadBlockHeaders.getElementDirect( i );
+
+            if( strstr( header, "object " ) != header ) {
+                continue;
+                }
+
+            int length = scannedLoadDataBlockLengths.getElementDirect( i );
+            unsigned char *data = scannedLoadDataBlocks.getElementDirect( i );
+
+            int id = inInfo->mObjectIDs.getElementDirect( objectIndex );
+            const char *name =
+                inInfo->mObjectNames.getElementDirect( objectIndex );
+            int flag = inInfo->mObjectFlags.getElementDirect( objectIndex );
+
+            ObjectRecord *local = getObject( id, true );
+
+            int state = IMPORT_STATE_NEW;
+
+            if( local != NULL && local->description != NULL ) {
+                if( isObjectIdenticalToLocal( id, data, length ) ) {
+                    state = IMPORT_STATE_IDENTICAL;
+                    }
+                else if( strcmp( local->description, name ) == 0 ) {
+                    state = IMPORT_STATE_SAME_NAME;
+                    }
+                else {
+                    state = IMPORT_STATE_DIFFERENT;
+                    }
+
+                char **localName =
+                    inInfo->mLocalNames.getElement( objectIndex );
+                delete [] *localName;
+                *localName = stringDuplicate( local->description );
+                }
+
+            int action = IMPORT_ACTION_ADD;
+
+            if( flag == IMPORT_FLAG_REPLACE ) {
+                // follows the exporter, a conflict is only a warning.
+                // there is nothing to replace if the ID is unused here
+                if( state != IMPORT_STATE_NEW ) {
+                    action = IMPORT_ACTION_REPLACE;
+                    }
+                }
+            else if( flag == IMPORT_FLAG_NONE && inInfo->mFolderIsReplace &&
+                     state != IMPORT_STATE_NEW ) {
+                action = IMPORT_ACTION_REPLACE;
+                }
+
+            *( inInfo->mObjectStates.getElement( objectIndex ) ) = state;
+            *( inInfo->mObjectActions.getElement( objectIndex ) ) = action;
+            *( inInfo->mObjectDefaultActions.getElement( objectIndex ) ) =
+                action;
+
+            objectIndex++;
+            }
+        }
+
+    clearImportState();
+    }
+
+
+
+static void scanImportFolder( const char *inDirName, char inIsReplace ) {
+    File dir( NULL, inDirName );
+
+    if( ! dir.exists() ) {
+        dir.makeDirectory();
+        }
+
+    if( ! dir.exists() || ! dir.isDirectory() ) {
+        return;
+        }
+
+    int numFiles = 0;
+    File **files = dir.getChildFiles( &numFiles );
+
+    for( int i=0; i<numFiles; i++ ) {
+        char *name = files[i]->getFileName();
+
+        if( strstr( name, ".oxz" ) != NULL ) {
+            ImportFileInfo *info =
+                new ImportFileInfo( inDirName, name, inIsReplace );
+
+            previewImportFile( info );
+            importFileInfos.push_back( info );
+            }
+        delete [] name;
+        delete files[i];
+        }
+    delete [] files;
+    }
+
+
+
+int importScanFolders() {
+    for( int i=0; i<importFileInfos.size(); i++ ) {
+        delete importFileInfos.getElementDirect( i );
+        }
+    importFileInfos.deleteAll();
+
+    scanImportFolder( "import_add", false );
+    scanImportFolder( "import_replace", true );
+
+    return importFileInfos.size();
+    }
+
+
+
+// ---- backup and undo ----
+
+#define IMPORT_BACKUP_DIR "importBackups"
+
+#define NUM_IMPORT_DATA_DIRS 5
+
+static const char *importDataDirs[NUM_IMPORT_DATA_DIRS] =
+    { "objects", "animations", "sprites", "sounds", "soundsRaw" };
+
+// file names in each data dir, from before the import started
+static std::set<std::string> importBeforeNames[NUM_IMPORT_DATA_DIRS];
+
+static char *importBackupName = NULL;
+
+// "dir/name" for each file copied into the backup
+static SimpleVector<char*> importBackedUp;
+
+
+
+static void listDirNames( const char *inDirName,
+                          std::set<std::string> *inNames ) {
+    File dir( NULL, inDirName );
+
+    if( ! dir.exists() || ! dir.isDirectory() ) {
+        return;
+        }
+
+    int numFiles = 0;
+    File **files = dir.getChildFiles( &numFiles );
+
+    for( int i=0; i<numFiles; i++ ) {
+        char *name = files[i]->getFileName();
+        inNames->insert( std::string( name ) );
+        delete [] name;
+        delete files[i];
+        }
+    delete [] files;
+    }
+
+
+
+static void makeDirIfNeeded( File *inDir ) {
+    if( ! inDir->exists() ) {
+        inDir->makeDirectory();
+        }
+    }
+
+
+
+// returns new File, destroyed by caller
+static File *getBackupRoot( const char *inBackupName ) {
+    File top( NULL, IMPORT_BACKUP_DIR );
+    makeDirIfNeeded( &top );
+
+    File *root = top.getChildFile( inBackupName );
+    makeDirIfNeeded( root );
+
+    return root;
+    }
+
+
+
+static void backupOneFile( const char *inDirName, const char *inFileName ) {
+    File srcDir( NULL, inDirName );
+    File *src = srcDir.getChildFile( inFileName );
+
+    if( src->exists() ) {
+        File *root = getBackupRoot( importBackupName );
+        File *destDir = root->getChildFile( inDirName );
+        makeDirIfNeeded( destDir );
+
+        File *dest = destDir->getChildFile( inFileName );
+
+        src->copy( dest );
+
+        importBackedUp.push_back( autoSprintf( "%s/%s",
+                                               inDirName, inFileName ) );
+        delete dest;
+        delete destDir;
+        delete root;
+        }
+    delete src;
+    }
+
+
+
+static void writeBackupText( const char *inFileName, const char *inText ) {
+    File *root = getBackupRoot( importBackupName );
+    File *file = root->getChildFile( inFileName );
+
+    file->writeToFile( inText );
+
+    delete file;
+    delete root;
+    }
+
+
+
+static void beginImportBackup( ImportFileInfo *inInfo ) {
+    if( importBackupName != NULL ) {
+        delete [] importBackupName;
+        }
+    importBackupName = autoSprintf( "import_%ld", (long)time( NULL ) );
+
+    importBackedUp.deallocateStringElements();
+
+    for( int d=0; d<NUM_IMPORT_DATA_DIRS; d++ ) {
+        importBeforeNames[d].clear();
+        listDirNames( importDataDirs[d], &( importBeforeNames[d] ) );
+        }
+
+    // counters, so new IDs are handed out again after an undo
+    backupOneFile( "objects", "nextObjectNumber.txt" );
+    backupOneFile( "sprites", "nextSpriteNumber.txt" );
+    backupOneFile( "sounds", "nextSoundNumber.txt" );
+
+    // files a replace will overwrite
+    for( int i=0; i<importActionIDs.size(); i++ ) {
+        if( importActionValues.getElementDirect( i ) != IMPORT_ACTION_REPLACE ) {
+            continue;
+            }
+        int id = importActionIDs.getElementDirect( i );
+
+        char *objName = autoSprintf( "%d.txt", id );
+        backupOneFile( "objects", objName );
+        delete [] objName;
+
+        char *animPrefix = autoSprintf( "%d_", id );
+        int prefixLength = strlen( animPrefix );
+
+        std::set<std::string> *anims = &( importBeforeNames[1] );
+
+        for( std::set<std::string>::iterator it = anims->begin();
+             it != anims->end(); it++ ) {
+            if( it->compare( 0, prefixLength, animPrefix ) == 0 ) {
+                backupOneFile( "animations", it->c_str() );
+                }
+            }
+        delete [] animPrefix;
+        }
+
+    writeBackupText( "source.txt", inInfo->mFileName );
+    writeBackupText( "sourcefolder.txt", inInfo->mDirName );
+
+    // keeps the bundle itself, so undo can put it back in its import folder
+    File *bundle = getImportFile( inInfo );
+
+    if( bundle->exists() ) {
+        File *root = getBackupRoot( importBackupName );
+        File *bundleCopy = root->getChildFile( "bundle.oxz" );
+
+        bundle->copy( bundleCopy );
+
+        delete bundleCopy;
+        delete root;
+        }
+    delete bundle;
+    }
+
+
+
+static char *joinLines( SimpleVector<char*> *inLines ) {
+    SimpleVector<char> text;
+
+    for( int i=0; i<inLines->size(); i++ ) {
+        char *line = inLines->getElementDirect( i );
+        text.appendElementString( line );
+        text.push_back( '\n' );
+        }
+    text.push_back( '\0' );
+
+    return text.getElementString();
+    }
+
+
+
+static void finishImportBackup() {
+    if( importBackupName == NULL ) {
+        return;
+        }
+
+    SimpleVector<char*> created;
+
+    for( int d=0; d<NUM_IMPORT_DATA_DIRS; d++ ) {
+        std::set<std::string> after;
+        listDirNames( importDataDirs[d], &after );
+
+        for( std::set<std::string>::iterator it = after.begin();
+             it != after.end(); it++ ) {
+            if( importBeforeNames[d].count( *it ) == 0 ) {
+                created.push_back( autoSprintf( "%s/%s", importDataDirs[d],
+                                                it->c_str() ) );
+                }
+            }
+        }
+
+    char *backedText = joinLines( &importBackedUp );
+    writeBackupText( "backed.txt", backedText );
+    delete [] backedText;
+
+    char *reportText = joinLines( &importReportLines );
+    writeBackupText( "report.txt", reportText );
+    delete [] reportText;
+
+    // written last, an undo only considers backups that have it
+    char *createdText = joinLines( &created );
+    writeBackupText( "created.txt", createdText );
+    delete [] createdText;
+
+    created.deallocateStringElements();
+    }
+
+
+
+// returns the newest backup that can still be undone, NULL if none
+// destroyed by caller
+static char *findUndoBackupName() {
+    File top( NULL, IMPORT_BACKUP_DIR );
+
+    if( ! top.exists() || ! top.isDirectory() ) {
+        return NULL;
+        }
+
+    char *best = NULL;
+
+    int numFiles = 0;
+    File **files = top.getChildFiles( &numFiles );
+
+    for( int i=0; i<numFiles; i++ ) {
+        char *name = files[i]->getFileName();
+
+        File *created = files[i]->getChildFile( "created.txt" );
+        File *undone = files[i]->getChildFile( "undone.txt" );
+
+        char usable = ( strstr( name, "import_" ) == name &&
+                        created->exists() && ! undone->exists() );
+
+        delete created;
+        delete undone;
+
+        if( usable &&
+            ( best == NULL ||
+              strlen( name ) > strlen( best ) ||
+              ( strlen( name ) == strlen( best ) &&
+                strcmp( name, best ) > 0 ) ) ) {
+
+            if( best != NULL ) {
+                delete [] best;
+                }
+            best = stringDuplicate( name );
+            }
+        delete [] name;
+        delete files[i];
+        }
+    delete [] files;
+
+    return best;
+    }
+
+
+
+static char *readBackupText( File *inRoot, const char *inFileName ) {
+    File *file = inRoot->getChildFile( inFileName );
+
+    char *text = NULL;
+
+    if( file->exists() ) {
+        text = file->readFileContents();
+        }
+    delete file;
+
+    return text;
+    }
+
+
+
+char importHasUndo() {
+    char *name = findUndoBackupName();
+
+    if( name == NULL ) {
+        return false;
+        }
+    delete [] name;
+    return true;
+    }
+
+
+
+// destroyed by caller, NULL if nothing to undo
+char *importGetUndoDescription() {
+    char *name = findUndoBackupName();
+
+    if( name == NULL ) {
+        return NULL;
+        }
+
+    File *root = getBackupRoot( name );
+    delete [] name;
+
+    char *source = readBackupText( root, "source.txt" );
+    delete root;
+
+    if( source == NULL ) {
+        source = stringDuplicate( "unknown file" );
+        }
+    return source;
+    }
+
+
+
+char importUndoLast() {
+    char *name = findUndoBackupName();
+
+    if( name == NULL ) {
+        return false;
+        }
+
+    File *root = getBackupRoot( name );
+    delete [] name;
+
+    // remove what the import created
+    char *createdText = readBackupText( root, "created.txt" );
+
+    if( createdText != NULL ) {
+        int numLines = 0;
+        char **lines = split( createdText, "\n", &numLines );
+        delete [] createdText;
+
+        for( int i=0; i<numLines; i++ ) {
+            char *slash = strstr( lines[i], "/" );
+
+            if( slash != NULL ) {
+                slash[0] = '\0';
+
+                File dir( NULL, lines[i] );
+                File *file = dir.getChildFile( &( slash[1] ) );
+                file->remove();
+                delete file;
+                }
+            delete [] lines[i];
+            }
+        delete [] lines;
+        }
+
+    // put back what it overwrote
+    char *backedText = readBackupText( root, "backed.txt" );
+
+    if( backedText != NULL ) {
+        int numLines = 0;
+        char **lines = split( backedText, "\n", &numLines );
+        delete [] backedText;
+
+        for( int i=0; i<numLines; i++ ) {
+            char *slash = strstr( lines[i], "/" );
+
+            if( slash != NULL ) {
+                slash[0] = '\0';
+
+                File *backupDir = root->getChildFile( lines[i] );
+                File *backupFile = backupDir->getChildFile( &( slash[1] ) );
+
+                File dir( NULL, lines[i] );
+                File *dest = dir.getChildFile( &( slash[1] ) );
+
+                dest->remove();
+                backupFile->copy( dest );
+
+                delete dest;
+                delete backupFile;
+                delete backupDir;
+                }
+            delete [] lines[i];
+            }
+        delete [] lines;
+        }
+
+    // caches are rebuilt on the next start
+    for( int d=0; d<NUM_IMPORT_DATA_DIRS; d++ ) {
+        File dir( NULL, importDataDirs[d] );
+        File *cache = dir.getChildFile( "cache.fcz" );
+        cache->remove();
+        delete cache;
+        }
+
+    // put the bundle back where it came from, so it can be imported again
+    char *bundleName = readBackupText( root, "source.txt" );
+    char *bundleFolder = readBackupText( root, "sourcefolder.txt" );
+    File *bundleCopy = root->getChildFile( "bundle.oxz" );
+
+    if( bundleName != NULL && bundleFolder != NULL && bundleCopy->exists() ) {
+        File folder( NULL, bundleFolder );
+        makeDirIfNeeded( &folder );
+
+        File *dest = folder.getChildFile( bundleName );
+
+        if( ! dest->exists() ) {
+            bundleCopy->copy( dest );
+            }
+        delete dest;
+
+        // it is no longer imported, so don't leave a second copy there
+        File importedDir( NULL, "imported" );
+        File *importedFile = importedDir.getChildFile( bundleName );
+
+        if( importedFile->exists() ) {
+            importedFile->remove();
+            }
+        delete importedFile;
+        }
+    delete bundleCopy;
+
+    if( bundleName != NULL ) {
+        delete [] bundleName;
+        }
+    if( bundleFolder != NULL ) {
+        delete [] bundleFolder;
+        }
+
+    File *undone = root->getChildFile( "undone.txt" );
+    undone->writeToFile( "undone" );
+    delete undone;
+
+    delete root;
+    return true;
+    }
+
+
+
+int importGetNumReportLines() {
+    return importReportLines.size();
+    }
+
+
+
+const char *importGetReportLine( int inIndex ) {
+    if( inIndex < 0 || inIndex >= importReportLines.size() ) {
+        return "";
+        }
+    return importReportLines.getElementDirect( inIndex );
+    }
+
+
+
+const char *importGetBackupName() {
+    return importBackupName;
+    }
+
+
+
+void importSetAllActions( int inIndex, char inReplace ) {
+    ImportFileInfo *info = importGetFileInfo( inIndex );
+
+    if( info == NULL ) {
+        return;
+        }
+
+    for( int i=0; i<info->mObjectIDs.size(); i++ ) {
+        char haveLocal =
+            ( info->mLocalNames.getElementDirect( i )[0] != '\0' );
+
+        int action = IMPORT_ACTION_ADD;
+
+        if( inReplace && haveLocal ) {
+            action = IMPORT_ACTION_REPLACE;
+            }
+        *( info->mObjectActions.getElement( i ) ) = action;
+        }
+    }
+
+
+
+int importGetNumFiles() {
+    return importFileInfos.size();
+    }
+
+
+
+ImportFileInfo *importGetFileInfo( int inIndex ) {
+    if( inIndex < 0 || inIndex >= importFileInfos.size() ) {
+        return NULL;
+        }
+    return importFileInfos.getElementDirect( inIndex );
+    }
+
+
+
+void importStartFile( int inIndex, char inReplace ) {
+    ImportFileInfo *info = importGetFileInfo( inIndex );
+
+    if( info == NULL ) {
+        return;
+        }
+    importReplaceMode = inReplace;
+
+    importActionIDs.deleteAll();
+    importActionValues.deleteAll();
+
+    for( int i=0; i<info->mObjectIDs.size(); i++ ) {
+        importActionIDs.push_back( info->mObjectIDs.getElementDirect( i ) );
+        importActionValues.push_back(
+            info->mObjectActions.getElementDirect( i ) );
+        }
+
+    importReportLines.deallocateStringElements();
+
+    setSingleLoadFile( info );
+
+    beginImportBackup( info );
+    }
+
+
+
+float importStepFile() {
+    return initLoaderStepInternal( true, importReplaceMode );
+    }
+
+
+
+void importFinishFile() {
+    finishImportBackup();
+    clearImportState();
+    }
+
+
+
+static void dropImportInfo( int inIndex ) {
+    delete importFileInfos.getElementDirect( inIndex );
+    importFileInfos.deleteElement( inIndex );
+    }
+
+
+
+char importMoveFileToImported( int inIndex ) {
+    ImportFileInfo *info = importGetFileInfo( inIndex );
+
+    if( info == NULL ) {
+        return false;
+        }
+
+    File destDir( NULL, "imported" );
+
+    if( ! destDir.exists() ) {
+        destDir.makeDirectory();
+        }
+
+    if( ! destDir.exists() || ! destDir.isDirectory() ) {
+        return false;
+        }
+
+    File *file = getImportFile( info );
+    File *destFile = destDir.getChildFile( info->mFileName );
+
+    file->copy( destFile );
+    char removed = file->remove();
+
+    delete file;
+    delete destFile;
+
+    if( removed ) {
+        dropImportInfo( inIndex );
+        }
+    return removed;
+    }
+
+
+
+char importDeleteFile( int inIndex ) {
+    ImportFileInfo *info = importGetFileInfo( inIndex );
+
+    if( info == NULL ) {
+        return false;
+        }
+
+    File *file = getImportFile( info );
+    char removed = file->remove();
+    delete file;
+
+    if( removed ) {
+        dropImportInfo( inIndex );
+        }
+    return removed;
     }
 
 
 
 void freeImporter() {
     // clean up, in case we got interrupted during loading
+
+    for( int i=0; i<importFileInfos.size(); i++ ) {
+        delete importFileInfos.getElementDirect( i );
+        }
+    importFileInfos.deleteAll();
 
     for( int i=0; i< loadFileList.size(); i++ ) {
         delete loadFileList.getElementDirect( i );

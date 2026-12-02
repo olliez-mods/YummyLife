@@ -126,7 +126,7 @@ EditorObjectPage::EditorObjectPage()
           mImportEditorButton( mainFont, -210, 260, "Sprites" ),
           mTransEditorButton( mainFont, 210, 260, "Trans" ),
           mAnimEditorButton( mainFont, 330, 260, "Anim" ),
-          mExportEditorButton( mainFont, 470, 260, "Export" ),
+          mExportEditorButton( mainFont, 470, 260, "Exp/Imp" ),
           mMoreSlotsButton( smallFont, -280, -110, "More" ),
           mLessSlotsButton( smallFont, -280, -166, "Less" ),
           mAgingLayerCheckbox( 290, -22, 2 ),

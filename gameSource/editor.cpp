@@ -64,6 +64,7 @@ int accountHmacVersionNumber = 0;
 #include "EditorCategoryPage.h"
 #include "EditorScenePage.h"
 #include "EditorExportPage.h"
+#include "EditorBundleImportPage.h"
 
 #include "LoadingPage.h"
 
@@ -106,6 +107,7 @@ EditorAnimationPage *animPage;
 EditorCategoryPage *categoryPage;
 EditorScenePage *scenePage;
 EditorExportPage *exportPage;
+EditorBundleImportPage *bundleImportPage;
 
 LoadingPage *loadingPage;
 
@@ -519,6 +521,7 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
     categoryPage = new EditorCategoryPage;
     scenePage = new EditorScenePage;
     exportPage = new EditorExportPage;
+    bundleImportPage = new EditorBundleImportPage;
     
     loadingPage = new LoadingPage;
     
@@ -576,6 +579,7 @@ void freeFrameDrawer() {
     delete categoryPage;
     delete scenePage;
     delete exportPage;
+    delete bundleImportPage;
     
     delete loadingPage;
 
@@ -1172,90 +1176,29 @@ void drawFrame( char inUpdate ) {
                         
                         loadingPhaseStartTime = Time::getCurrentTime();
 
-                        int numBlocks = initImportAddStart();
-                        loadingPage->setCurrentPhase( "IMPORT ADD" );
-                        loadingPage->setCurrentProgress( 0 );
-                        
-
-                        loadingStepBatchSize = numBlocks / 20;
-                        
-                        if( loadingStepBatchSize < 1 ) {
-                            loadingStepBatchSize = 1;
-                            }
-
-                        loadingPhase ++;
-                        }
-                    break;
-                    }
-                case 3: {
-                    float progress;
-                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
-                        progress = initImportAddStep();
-                        loadingPage->setCurrentProgress( progress );
-                        }
-                    
-                    if( progress == 1.0 ) {
-                        initImportAddFinish();                        
-                        
-                        printf( "Finished import add in %f sec\n",
-                                Time::getCurrentTime() - 
-                                loadingPhaseStartTime );
-                        
-                        loadingPhaseStartTime = Time::getCurrentTime();
-
-                        int numBlocks = initImportReplaceStart();
-                        loadingPage->setCurrentPhase( "IMPORT REPLACE" );
-                        loadingPage->setCurrentProgress( 0 );
-                        
-
-                        loadingStepBatchSize = numBlocks / 20;
-                        
-                        if( loadingStepBatchSize < 1 ) {
-                            loadingStepBatchSize = 1;
-                            }
-
-                        loadingPhase ++;
-                        }
-                    break;
-                    }
-                case 4: {
-                    float progress;
-                    for( int i=0; i<loadingStepBatchSize; i++ ) {    
-                        progress = initImportReplaceStep();
-                        loadingPage->setCurrentProgress( progress );
-                        }
-                    
-                    if( progress == 1.0 ) {
-                        initImportReplaceFinish();                        
-                        
-                        printf( "Finished import replace in %f sec\n",
-                                Time::getCurrentTime() - 
-                                loadingPhaseStartTime );
-                        
-                        loadingPhaseStartTime = Time::getCurrentTime();
-
                         char rebuilding;
-                        
-                        int numCats = 
+
+                        int numCats =
                             initAnimationBankStart( &rebuilding );
-                        
+
                         if( rebuilding ) {
-                            loadingPage->setCurrentPhase( 
+                            loadingPage->setCurrentPhase(
                                 "ANIMATION##(REBUILDING CACHE)" );
                             }
                         else {
                             loadingPage->setCurrentPhase( "ANIMATION" );
                             }
                         loadingPage->setCurrentProgress( 0 );
-                        
+
 
                         loadingStepBatchSize = numCats / 20;
-                        
+
                         if( loadingStepBatchSize < 1 ) {
                             loadingStepBatchSize = 1;
                             }
 
-                        loadingPhase ++;
+                        // phases 3 and 4 used to be the automatic imports
+                        loadingPhase = 5;
                         }
                     break;
                     }
@@ -1501,6 +1444,20 @@ void drawFrame( char inUpdate ) {
         else if( currentGamePage == exportPage ) {
             if( exportPage->checkSignal( "objectEditor" ) ) {
                 currentGamePage = objectPage;
+                currentGamePage->base_makeActive( true );
+                }
+            else if( exportPage->checkSignal( "bundleImport" ) ) {
+                currentGamePage = bundleImportPage;
+                currentGamePage->base_makeActive( true );
+                }
+            }
+        else if( currentGamePage == bundleImportPage ) {
+            if( bundleImportPage->checkSignal( "objectEditor" ) ) {
+                currentGamePage = objectPage;
+                currentGamePage->base_makeActive( true );
+                }
+            else if( bundleImportPage->checkSignal( "exportEditor" ) ) {
+                currentGamePage = exportPage;
                 currentGamePage->base_makeActive( true );
                 }
             }

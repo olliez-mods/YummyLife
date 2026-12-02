@@ -59,6 +59,29 @@ File contents is a combination of text interleaved with raw binary data.
 
 
 
+Meta block (YummyLife editor only):
+
+YummyLife exports start with one meta block.  Importers that don't know about
+it skip it, so these bundles still load in the vanilla editor and as mods.
+Bundles without a meta block are treated as format 0.
+
+meta textFileSize#
+
+The # sign is followed by key=value text lines:
+
+generator=YummyLife
+formatVersion=1
+title=Walls
+description=Corner pieces and trim
+
+formatVersion is only bumped when the bundle format or its meaning changes.
+The title is also used as the start of the export file name.  The meta block
+counts as one block in total_block_count.
+
+
+
+
+
 Sprite block:
 
 Each unique sprite used by the object collection is included first in the file.
@@ -120,6 +143,16 @@ object id textFileSize#
 Example:
 
 object 30 1900#
+
+YummyLife exports add a mode between the ID and the size, which stays the last
+field in the header:
+
+object 30 mode=new 1900#
+object 31 mode=replace 2210#
+
+mode=replace means the object replaces the receiver's object with the same ID.
+mode=new means it is added as a new object.  Importers that don't know the mode
+ignore it.  Without a mode, the import_add or import_replace folder decides.
 
 
 The # sign is followed by raw TXT file data for the object.  Note that newlines

@@ -1,0 +1,96 @@
+#ifndef EDITOR_BUNDLE_IMPORT_PAGE_INCLUDED
+#define EDITOR_BUNDLE_IMPORT_PAGE_INCLUDED
+
+
+#include "minorGems/ui/event/ActionListener.h"
+
+#include "minorGems/game/game.h"
+
+#include "GamePage.h"
+#include "TextButton.h"
+
+
+
+// Lists the .oxz bundles waiting in import_add and import_replace.
+// Nothing is imported until the user asks for it.
+class EditorBundleImportPage : public GamePage, public ActionListener {
+
+    public:
+        EditorBundleImportPage();
+        ~EditorBundleImportPage();
+
+        virtual void actionPerformed( GUIComponent *inTarget );
+
+        virtual void draw( doublePair inViewCenter,
+                           double inViewSize );
+
+        virtual void step();
+
+        virtual void makeActive( char inFresh );
+
+        virtual void pointerDown( float inX, float inY );
+
+        virtual void specialKeyDown( int inKeyCode );
+
+    protected:
+
+        TextButton mObjectEditorButton;
+        TextButton mExportEditorButton;
+        TextButton mLoadButton;
+
+        TextButton mModeButton;
+        TextButton mSkipIdenticalButton;
+        TextButton mStartButton;
+        TextButton mRemoveButton;
+        TextButton mDeleteButton;
+        TextButton mUndoButton;
+
+        int mSelected;
+        int mScroll;
+
+        int mObjectScroll;
+
+        // where the object rows were drawn, for clicks
+        double mObjectRowTop;
+        int mObjectRowCount;
+
+        // rows that fit, even when the last page shows fewer
+        int mObjectPageSize;
+
+        // where the "+ N more" notes were drawn, for clicks
+        // far off screen when not shown
+        double mMoreAboveY;
+        double mMoreBelowY;
+
+        // true if the selected file will import in replace mode
+        char mModeReplace;
+
+        char mImporting;
+        float mProgress;
+
+        // first Delete or Undo click arms it, second one does it
+        char mDeleteArmed;
+        char mUndoArmed;
+
+        // imported objects and animations only load on the next start
+        char mRestartNeeded;
+
+        char *mMessage;
+
+        // what Undo would undo, NULL if nothing
+        char *mUndoDescription;
+
+        void select( int inIndex );
+        
+        // moves the object list by pages
+        void scrollObjects( int inPages );
+
+        void setMessage( const char *inMessage );
+
+        void updateVisible();
+
+    };
+
+
+
+#endif

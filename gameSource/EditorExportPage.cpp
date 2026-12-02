@@ -11,6 +11,7 @@
 #include "message.h"
 
 #include "exporter.h"
+#include "importer.h"
 
 
 
@@ -43,19 +44,27 @@ static char unpickable( int inID ) {
 EditorExportPage::EditorExportPage()
         : mObjectPicker( &objectPickable, +410, 90 ),
           mObjectEditorButton( mainFont, 0, 260, "Objects" ),
-          mExportButton( mainFont, 210, -260, "Export" ),
+          mBundleImportButton( mainFont, -210, 260, "Import" ),
+          mExportButton( mainFont, 210, -205, "Export" ),
           mClearButton( mainFont, -450, -260, "Clear" ),
-          mCopyHashButton( smallFont, 400, -290, "Copy Hash" ),
+          mModeButton( smallFont, -450, -215, "Mode: NEW" ),
+          mCopyHashButton( smallFont, 540, -290, "Copy Hash" ),
           mCopyIDListButton( smallFont, -300, -230, "Copy ID List" ),
           mPasteIDListButton( smallFont, -300, -290, "Paste ID List" ),
-          mExportTagField( mainFont, 
-                           0,  -260, 6,
-                           false,
-                           "Tag", 
-                           "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                           "abcdefghijklmnopqrstuvwxyz"
-                           "0123456789", 
-                           NULL ),
+          mExportTitleField( mainFont,
+                             40,  -260, 10,
+                             false,
+                             "Title",
+                             "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                             "abcdefghijklmnopqrstuvwxyz"
+                             "0123456789 -_",
+                             NULL ),
+          mExportDescriptionField( smallFont,
+                                   150,  -300, 28,
+                                   false,
+                                   "Description",
+                                   NULL,
+                                   NULL ),
           mSearchNeedsRedo( false ),
           mCurrentHash( NULL ),
           mCurrentErrorMessage( NULL ){
@@ -65,33 +74,43 @@ EditorExportPage::EditorExportPage()
 
     addComponent( &mObjectPicker );
     addComponent( &mObjectEditorButton );
+    addComponent( &mBundleImportButton );
     
     addComponent( &mExportButton );
     addComponent( &mClearButton );
+    addComponent( &mModeButton );
     addComponent( &mCopyHashButton );
     addComponent( &mCopyIDListButton );
     addComponent( &mPasteIDListButton );
     
-    addComponent( &mExportTagField );
-    
-    mExportTagField.setFireOnAnyTextChange( true );
-    mExportTagField.usePasteShortcut( true );
+    addComponent( &mExportTitleField );
+    addComponent( &mExportDescriptionField );
+
+    mExportTitleField.setFireOnAnyTextChange( true );
+    mExportTitleField.usePasteShortcut( true );
+    mExportTitleField.setMaxLength( 40 );
+
+    mExportDescriptionField.usePasteShortcut( true );
+    mExportDescriptionField.setMaxLength( 200 );
 
 
     mObjectPicker.addActionListener( this );
     
     mObjectEditorButton.addActionListener( this );
+    mBundleImportButton.addActionListener( this );
     
     mExportButton.addActionListener( this );
     mClearButton.addActionListener( this );
+    mModeButton.addActionListener( this );
     mCopyHashButton.addActionListener( this );
     mCopyIDListButton.addActionListener( this );
     mPasteIDListButton.addActionListener( this );
 
-    mExportTagField.addActionListener( this );
+    mExportTitleField.addActionListener( this );
     
 
     mSelectionIndex = 0;
+    mModeLabelReplace = -1;
 
     addKeyClassDescription( &mKeyLegend, "Up/Down", "Change selection" );
     addKeyClassDescription( &mKeyLegend, "Ctr/Shft", "Bigger jumps" );
@@ -157,12 +176,18 @@ void EditorExportPage::actionPerformed( GUIComponent *inTarget ) {
         clearErrorMessage();
         setSignal( "objectEditor" );
         }
+    else if( inTarget == &mBundleImportButton ) {
+        clearErrorMessage();
+        setSignal( "bundleImport" );
+        }
     else if( inTarget == &mExportButton ) {
-        char *tagText = mExportTagField.getText();
-        
-        char succuess = finalizeExportBundle( tagText );
-        
-        delete [] tagText;
+        char *titleText = mExportTitleField.getText();
+        char *descriptionText = mExportDescriptionField.getText();
+
+        char succuess = finalizeExportBundle( titleText, descriptionText );
+
+        delete [] titleText;
+        delete [] descriptionText;
         
         clearErrorMessage();
         
@@ -174,6 +199,15 @@ void EditorExportPage::actionPerformed( GUIComponent *inTarget ) {
         
         updateVisible();
         }
+    else if( inTarget == &mModeButton ) {
+        SimpleVector<int> *list = getCurrentExportList();
+
+        if( mSelectionIndex >= 0 && mSelectionIndex < list->size() ) {
+            int id = list->getElementDirect( mSelectionIndex );
+
+            setExportObjectReplace( id, ! isExportObjectReplace( id ) );
+            }
+        }
     else if( inTarget == &mClearButton ) {
         clearExportBundle();
         
@@ -183,7 +217,7 @@ void EditorExportPage::actionPerformed( GUIComponent *inTarget ) {
         
         updateVisible();
         }
-    else if( inTarget == &mExportTagField ) {
+    else if( inTarget == &mExportTitleField ) {
         updateVisible();
         }
     else if( inTarget == &mCopyHashButton ) {
@@ -285,20 +319,22 @@ void EditorExportPage::actionPerformed( GUIComponent *inTarget ) {
 void EditorExportPage::updateVisible() {
     char listNotEmpty = ( getCurrentExportList()->size() > 0 );
     
-    mExportTagField.setVisible( listNotEmpty );
+    mExportTitleField.setVisible( listNotEmpty );
+    mExportDescriptionField.setVisible( listNotEmpty );
     mClearButton.setVisible( listNotEmpty );
-    
-    char tagNotEmpty = false;
-    
-    char *tagText = mExportTagField.getText();
-    
-    if( strlen( tagText ) != 0 ) {
-        tagNotEmpty = true;
-        }
-    
-    delete [] tagText;
+    mModeButton.setVisible( listNotEmpty );
 
-    mExportButton.setVisible( tagNotEmpty && listNotEmpty );
+    char titleNotEmpty = false;
+
+    char *titleText = mExportTitleField.getText();
+
+    if( strlen( titleText ) != 0 ) {
+        titleNotEmpty = true;
+        }
+
+    delete [] titleText;
+
+    mExportButton.setVisible( titleNotEmpty && listNotEmpty );
 
     if( mCurrentHash != NULL ) {
         delete [] mCurrentHash;
@@ -408,8 +444,33 @@ static void drawObjectList( SimpleVector<int> *inList,
             
         setDrawFade( fade );
 
-        smallFont->drawString( getObject( objID )->description, 
+        smallFont->drawString( getObject( objID )->description,
                                textPos, alignLeft );
+
+        char replaceMode = isExportObjectReplace( objID );
+
+        if( replaceMode ) {
+            setDrawColor( 1, 0.85, 0.3, 1 );
+            }
+        else {
+            setDrawColor( 0.5, 1, 0.5, 1 );
+            }
+        setDrawFade( fade );
+
+        doublePair tagPos = pos;
+        tagPos.x += 145;
+
+        smallFont->drawString( replaceMode ? "REPLACE" : "NEW",
+                               tagPos, alignRight );
+
+        // back to the row color for the ID
+        if( inSelectionIndex == i ) {
+            setDrawColor( 1, 1, 0, 1 );
+            }
+        else {
+            setDrawColor( 1, 1, 1, 1 );
+            }
+        setDrawFade( fade );
         
 
         doublePair idPos = textPos;
@@ -480,17 +541,36 @@ void EditorExportPage::draw( doublePair inViewCenter,
         drawObjectList( getCurrentExportList(), mSelectionIndex );
     
         if( mCurrentHash != NULL ) {
-            doublePair hashPos = mExportButton.getPosition();
+            doublePair hashPos = { 260, -250 };
         
-            hashPos.x += 100;
-        
-            char *hashString = autoSprintf( "Hash: %s", mCurrentHash );
+            char *hashString = autoSprintf( "Hash: %s  Format: v%d",
+                                            mCurrentHash,
+                                            YUMMY_EXPORT_FORMAT_VERSION );
         
             setDrawColor( 1, 1, 1, 1 );
 
             smallFontFixed->drawString( hashString, hashPos, alignLeft );
         
             delete [] hashString;
+
+            SimpleVector<int> *exportList = getCurrentExportList();
+            int numReplace = 0;
+
+            for( int i=0; i<exportList->size(); i++ ) {
+                if( isExportObjectReplace(
+                        exportList->getElementDirect( i ) ) ) {
+                    numReplace++;
+                    }
+                }
+
+            char *modeString = autoSprintf( "%d new, %d replace",
+                                            exportList->size() - numReplace,
+                                            numReplace );
+            hashPos.y -= 18;
+
+            smallFontFixed->drawString( modeString, hashPos, alignLeft );
+
+            delete [] modeString;
             }
         }
 
@@ -504,6 +584,20 @@ void EditorExportPage::draw( doublePair inViewCenter,
 
 
 void EditorExportPage::step() {
+    // keeps the mode button in step with the selected object
+    SimpleVector<int> *list = getCurrentExportList();
+
+    if( mSelectionIndex >= 0 && mSelectionIndex < list->size() ) {
+        int replace = isExportObjectReplace(
+            list->getElementDirect( mSelectionIndex ) );
+
+        if( replace != mModeLabelReplace ) {
+            mModeButton.setLabelText( replace ? "Mode: REPLACE" :
+                                      "Mode: NEW" );
+            mModeLabelReplace = replace;
+            }
+        }
+
     if( mSearchNeedsRedo ) {
         mObjectPicker.redoSearch( false );
         

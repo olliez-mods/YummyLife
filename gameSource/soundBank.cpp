@@ -1716,6 +1716,11 @@ int stopRecordingSound() {
                 
         const char *printFormatAIFF = "%d.aiff";
         
+        // never reuse an ID that is already loaded
+        if( nextSoundNumber < maxID + 1 ) {
+            nextSoundNumber = maxID + 1;
+            }
+
         char *fileNameAIFF = autoSprintf( printFormatAIFF, nextSoundNumber );
             
         newID = nextSoundNumber;

@@ -54,16 +54,22 @@ class EditorExportPage : public GamePage, public ActionListener {
         Picker mObjectPicker;
 
         TextButton mObjectEditorButton;
+        TextButton mBundleImportButton;
         
         TextButton mExportButton;
         TextButton mClearButton;
+        TextButton mModeButton;
+        
+        // what the mode button label shows, -1 before the first update
+        int mModeLabelReplace;
         TextButton mCopyHashButton;
         
         TextButton mCopyIDListButton;
         TextButton mPasteIDListButton;
         
 
-        TextField mExportTagField;
+        TextField mExportTitleField;
+        TextField mExportDescriptionField;
 
         int mSelectionIndex;
 

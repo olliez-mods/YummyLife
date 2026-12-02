@@ -10,6 +10,11 @@ void removeExportObject( int inObjectID );
 
 char doesExportContain( int inObjectID );
 
+// An object in the bundle either replaces the receiver's object with the
+// same ID, or is added as a new object.  New is the default.
+void setExportObjectReplace( int inObjectID, char inReplace );
+char isExportObjectReplace( int inObjectID );
+
 
 // clears all previously-added objects from the current export bundle
 // without saving it.
@@ -44,4 +49,4 @@ char *getObjectIDListHash( SimpleVector<int> *inIDList );
 // an object to an empty bundle)
 // 
 // Returns true on success, false on failure
-char finalizeExportBundle( const char *inExportName );
+char finalizeExportBundle( const char *inTitle, const char *inDescription );

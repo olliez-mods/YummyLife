@@ -1416,6 +1416,11 @@ int addSprite( const char *inTag, SpriteHandle inSprite,
         const char *printFormatTGA = "%d.tga";
         const char *printFormatTXT = "%d.txt";
         
+        // never reuse an ID that is already loaded
+        if( nextSpriteNumber < maxLiveSpriteID + 1 ) {
+            nextSpriteNumber = maxLiveSpriteID + 1;
+            }
+
         char *fileNameTGA = autoSprintf( printFormatTGA, nextSpriteNumber );
         char *fileNameTXT = autoSprintf( printFormatTXT, nextSpriteNumber );
             
