@@ -12,6 +12,8 @@
 
 #include "dataChanges.h"
 #include "dataSync.h"
+#include "importPreview.h"
+#include "transView.h"
 
 #include <stdio.h>
 
@@ -657,22 +659,181 @@ static void drawSmallObject( int inID, double inScale, doublePair inPos ) {
 
 
 
-static void drawChangePreview( const DataChange &c ) {
-    int ids[4] = { c.id, 0, 0, 0 };
-    int num = 1;
+// the left side, where the preview goes
+static const TransStrip recipeStrip = { -625, 70, 56, 84 };
+#define RECIPE_TOP 240
+#define RECIPE_BOTTOM -200
+#define RECIPE_CHARS 40
 
-    if( c.kind == CHANGE_TRANSITION ) {
-        // a deleted one is only left in the mirror
-        std::string folder = c.status == DIFF_REMOVED ?
-            SYNC_MIRROR_DIR "/transitions/" : "transitions/";
-        std::string data;
-        syncReadFile( folder + c.name + ".txt", &data );
 
-        sscanf( c.name.c_str(), "%d_%d", &( ids[0] ), &( ids[1] ) );
-        sscanf( data.c_str(), "%d %d", &( ids[2] ), &( ids[3] ) );
-        num = 4;
+
+// "name (id)" or the word for an empty slot, from the mirror for an
+// object that is gone here
+static std::string describeSlot( const int inIDs[4], int inSlot ) {
+    int id = inIDs[ inSlot ];
+
+    if( id <= 0 ) {
+        return importGetTransSlotWord( id, inSlot, inIDs[3] );
         }
-    else if( ids[0] <= 0 ) {
+    std::string name = "missing object";
+    ObjectRecord *o = getObject( id, true );
+
+    if( o != NULL && o->description != NULL ) {
+        name = o->description;
+        }
+    else {
+        char *path = autoSprintf( SYNC_MIRROR_DIR "/objects/%d.txt", id );
+        std::string data;
+
+        if( syncReadFile( path, &data ) ) {
+            size_t start = data.find( '\n' );
+
+            if( start != std::string::npos ) {
+                size_t end = data.find_first_of( "\r\n", start + 1 );
+                name = data.substr( start + 1, end - start - 1 );
+                }
+            }
+        delete [] path;
+        }
+    char *text = autoSprintf( "%s (%d)", name.c_str(), id );
+    std::string result = text;
+    delete [] text;
+    return result;
+    }
+
+
+
+// inOther is the version to light differences from, or NULL
+static void drawRecipeCells( const int inIDs[4], const int *inOther,
+                             double inY ) {
+    for( int k=0; k<4; k++ ) {
+        int id = inIDs[k];
+
+        FloatColor edge = { 0.5, 0.5, 0.5, 1 };
+
+        if( id > 0 && getObject( id, true ) == NULL ) {
+            edge.r = 1;
+            edge.g = 0.3;
+            edge.b = 0.3;
+            }
+        else if( inOther != NULL && inOther[k] != id ) {
+            edge.r = 1;
+            edge.g = 0.85;
+            edge.b = 0.3;
+            }
+        doublePair center = drawTransFrame( recipeStrip, k, inY, edge );
+
+        if( id <= 0 ) {
+            drawTransWord( recipeStrip,
+                           importGetTransSlotWord( id, k, inIDs[3] ),
+                           center );
+            }
+        else {
+            drawLocalPreviewObject( id, center, recipeStrip.wide - 10,
+                                    recipeStrip.high - 10 );
+            }
+        }
+    }
+
+
+
+static void drawRecipePreview( const DataChange &c ) {
+    char showOld = ( c.status != DIFF_ADDED );
+    char showNew = ( c.status != DIFF_REMOVED );
+
+    std::string file = "transitions/" + c.name + ".txt";
+    std::string oldText, newText;
+
+    if( showOld ) {
+        syncReadFile( std::string( SYNC_MIRROR_DIR ) + "/" + file, &oldText );
+        }
+    if( showNew ) {
+        syncReadFile( file, &newText );
+        }
+
+    int oldIDs[4] = { 0, 0, 0, 0 };
+    int newIDs[4] = { 0, 0, 0, 0 };
+
+    sscanf( c.name.c_str(), "%d_%d", &( oldIDs[0] ), &( oldIDs[1] ) );
+    newIDs[0] = oldIDs[0];
+    newIDs[1] = oldIDs[1];
+    sscanf( oldText.c_str(), "%d %d", &( oldIDs[2] ), &( oldIDs[3] ) );
+    sscanf( newText.c_str(), "%d %d", &( newIDs[2] ), &( newIDs[3] ) );
+
+    setDrawColor( 0.15, 0.15, 0.15, 1 );
+    drawRect( recipeStrip.left - 7, RECIPE_BOTTOM, -298, RECIPE_TOP );
+    setDrawColor( 1, 1, 1, 1 );
+
+    double y = RECIPE_TOP - 12;
+
+    if( showOld ) {
+        doublePair pos = { recipeStrip.left, y };
+        smallFont->drawString( showNew ? "saved copy" :
+                               "saved copy, will be removed",
+                               pos, alignLeft );
+        drawRecipeCells( oldIDs, NULL, y - 8 - recipeStrip.high / 2 );
+        y -= recipeStrip.high + 26;
+        }
+    if( showNew ) {
+        doublePair pos = { recipeStrip.left, y };
+        setDrawColor( 1, 1, 1, 1 );
+        smallFont->drawString( showOld ? "yours" : "yours, new",
+                               pos, alignLeft );
+        drawRecipeCells( newIDs, showOld ? oldIDs : NULL,
+                         y - 8 - recipeStrip.high / 2 );
+        y -= recipeStrip.high + 26;
+        }
+
+    const int *ids = showNew ? newIDs : oldIDs;
+    int numChanged = 0;
+
+    for( int k=0; k<4; k++ ) {
+        char changed = showOld && showNew && oldIDs[k] != newIDs[k];
+
+        std::string line = std::string( getTransSlotTitle( k ) ) + ": " +
+            describeSlot( ids, k );
+
+        if( changed ) {
+            numChanged++;
+            setDrawColor( 1, 0.85, 0.3, 1 );
+            }
+        else {
+            setDrawColor( 0.85, 0.85, 0.85, 1 );
+            }
+        y = drawWrappedText( line.c_str(), recipeStrip.left, y,
+                             RECIPE_CHARS, 2 );
+
+        if( changed ) {
+            line = "was: " + describeSlot( oldIDs, k );
+            setDrawColor( 0.6, 0.6, 0.6, 1 );
+            y = drawWrappedText( line.c_str(), recipeStrip.left + 16, y,
+                                 RECIPE_CHARS - 2, 2 );
+            }
+        }
+    setDrawColor( 1, 1, 1, 1 );
+    y -= 8;
+
+    numChanged += drawTransSettings( oldText.c_str(), newText.c_str(),
+                                     showOld, showNew, "was",
+                                     recipeStrip.left, y, RECIPE_BOTTOM + 8,
+                                     NULL );
+
+    if( showOld && showNew && numChanged == 0 ) {
+        setDrawColor( 0.6, 0.6, 0.6, 1 );
+        doublePair pos = { recipeStrip.left, RECIPE_BOTTOM + 14 };
+        smallFont->drawString( "Same objects and settings", pos, alignLeft );
+        setDrawColor( 1, 1, 1, 1 );
+        }
+    }
+
+
+
+static void drawChangePreview( const DataChange &c ) {
+    if( c.kind == CHANGE_TRANSITION ) {
+        drawRecipePreview( c );
+        return;
+        }
+    if( c.id <= 0 ) {
         return;
         }
 
@@ -684,19 +845,8 @@ static void drawChangePreview( const DataChange &c ) {
 
     setDrawColor( 1, 1, 1, 1 );
 
-    if( num == 1 ) {
-        doublePair pos = { center.x, center.y - 60 };
-        drawSmallObject( ids[0], 1.0, pos );
-        return;
-        }
-    // actor and target on top, results below
-    for( int i=0; i<4; i++ ) {
-        doublePair pos = { center.x + ( i % 2 ? 75 : -75 ),
-                           center.y + ( i < 2 ? 40 : -140 ) };
-        drawSmallObject( ids[i], 0.8, pos );
-        }
-    setDrawColor( 0, 0, 0, 1 );
-    smallFont->drawString( "=", center, alignCenter );
+    doublePair pos = { center.x, center.y - 60 };
+    drawSmallObject( c.id, 1.0, pos );
     }
 
 
@@ -1236,7 +1386,8 @@ void EditorExportPage::step() {
 
 
 void EditorExportPage::makeActive( char inFresh ) {
-    // transitions may have been edited since the last visit
+    // objects and transitions may have been edited since the last visit
+    clearImportPreview();
     changesRefreshState();
     updateVisible();
 

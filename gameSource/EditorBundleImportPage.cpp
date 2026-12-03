@@ -14,6 +14,7 @@
 #include "ObjectPickable.h"
 #include "TextField.h"
 #include "importPreview.h"
+#include "transView.h"
 #include "objectBank.h"
 
 
@@ -457,8 +458,6 @@ static char *fitText( const char *inText, int inMaxChars ) {
 
 static void drawSmall( const char *inText, double inX, double inY );
 
-static double drawWrapped( const char *inText, double inX, double inY,
-                           int inPerLine, int inMaxLines );
 
 
 
@@ -1241,8 +1240,6 @@ void EditorBundleImportPage::pointerMove( float inX, float inY ) {
 
 
 
-static const char *slotNames[4] =
-    { "Actor", "Target", "New actor", "New target" };
 
 
 // full name of an object in a transition slot, destroyed by caller
@@ -1276,14 +1273,16 @@ static char *getSlotName( ImportFileInfo *inInfo, ImportTransRow *inRow,
 
 
 
+static const TransStrip transStrip = { LIST_LEFT, CELL_WIDE, CELL_HIGH,
+                                       CELL_STEP };
+
+
+
 static void drawTransCells( ImportFileInfo *inInfo, ImportTransRow *inRow,
                             char inLocal, double inY ) {
     int *ids = inLocal ? inRow->localIDs : inRow->bundleIDs;
 
     for( int k=0; k<4; k++ ) {
-        double left = LIST_LEFT + k * CELL_STEP;
-        doublePair center = { left + CELL_WIDE / 2, inY };
-
         int id = ids[k];
 
         int index = -1;
@@ -1316,27 +1315,23 @@ static void drawTransCells( ImportFileInfo *inInfo, ImportTransRow *inRow,
             missing = true;
             }
 
+        FloatColor edge = { 0.5, 0.5, 0.5, 1 };
+
         if( missing ) {
-            setDrawColor( 1, 0.3, 0.3, 1 );
+            edge.r = 1;
+            edge.g = 0.3;
+            edge.b = 0.3;
             }
         else if( ! inLocal && inRow->changed[k] ) {
-            setDrawColor( 1, 0.85, 0.3, 1 );
+            edge.r = 1;
+            edge.g = 0.85;
+            edge.b = 0.3;
             }
-        else {
-            setDrawColor( 0.5, 0.5, 0.5, 1 );
-            }
-        drawRect( left, inY - CELL_HIGH / 2,
-                  left + CELL_WIDE, inY + CELL_HIGH / 2 );
-
-        setDrawColor( 0.5, 0.5, 0.5, 1 );
-        drawRect( left + 3, inY - CELL_HIGH / 2 + 3,
-                  left + CELL_WIDE - 3, inY + CELL_HIGH / 2 - 3 );
+        doublePair center = drawTransFrame( transStrip, k, inY, edge );
 
         if( id <= 0 ) {
-            setDrawColor( 0, 0, 0, 1 );
-            smallFont->drawString(
-                importGetTransSlotWord( id, k, ids[3] ), center,
-                alignCenter );
+            drawTransWord( transStrip,
+                           importGetTransSlotWord( id, k, ids[3] ), center );
             }
         else if( fromBundle ) {
             drawImportPreviewObject( inInfo, index, center,
@@ -1346,59 +1341,9 @@ static void drawTransCells( ImportFileInfo *inInfo, ImportTransRow *inRow,
             drawLocalPreviewObject( id, center,
                                     CELL_WIDE - 10, CELL_HIGH - 10 );
             }
-
-        if( k < 3 ) {
-            setDrawColor( 1, 1, 1, 1 );
-            doublePair sign = { left + CELL_WIDE + 10, inY };
-            smallFont->drawString( k == 1 ? "=" : "+", sign, alignCenter );
-            }
         }
 
     setDrawColor( 1, 1, 1, 1 );
-    }
-
-
-
-#define NUM_TRANS_SETTINGS 9
-
-// the numbers after the two results on a transition's first line
-static void readTransSettings( const char *inText, double *outValues ) {
-    double defaults[ NUM_TRANS_SETTINGS ] = { 0, 0, 0, 0, 0, 0, 1, 0, 0 };
-
-    memcpy( outValues, defaults, sizeof( defaults ) );
-
-    if( inText != NULL ) {
-        sscanf( inText, "%*d %*d %lf %lf %lf %lf %lf %lf %lf %lf %lf",
-                &( outValues[0] ), &( outValues[1] ), &( outValues[2] ),
-                &( outValues[3] ), &( outValues[4] ), &( outValues[5] ),
-                &( outValues[6] ), &( outValues[7] ), &( outValues[8] ) );
-        }
-    }
-
-
-
-// destroyed by caller
-static char *describeSetting( int inIndex, double inValue ) {
-    const char *names[ NUM_TRANS_SETTINGS ] =
-        { "Decay", "Actor min use", "Target min use",
-          "Actor use reversed", "Target use reversed",
-          "Move type", "Move distance",
-          "Actor use kept", "Target use kept" };
-
-    if( inIndex == 0 ) {
-        if( inValue < 0 ) {
-            return autoSprintf( "Decay: %d epochs", (int)( -inValue ) );
-            }
-        return autoSprintf( "Decay: %d sec", (int)inValue );
-        }
-    if( inIndex == 1 || inIndex == 2 ) {
-        return autoSprintf( "%s: %.2f", names[ inIndex ], inValue );
-        }
-    if( inIndex == 5 || inIndex == 6 ) {
-        return autoSprintf( "%s: %d", names[ inIndex ], (int)inValue );
-        }
-    return autoSprintf( "%s: %s", names[ inIndex ],
-                        inValue != 0 ? "yes" : "no" );
     }
 
 
@@ -1521,7 +1466,7 @@ static void drawCategoryPreview( ImportFileInfo *inInfo,
         }
     y -= CELL_HIGH / 2 + 16;
 
-    y = drawWrapped( inRow->text, LIST_LEFT, y, 44, 2 ) - 6;
+    y = drawWrappedText( inRow->text, LIST_LEFT, y, 44, 2 ) - 6;
 
     if( inRow->localText != NULL ) {
         drawMemberList( "yours:", inRow->localText, LIST_LEFT, y );
@@ -1594,78 +1539,16 @@ void EditorBundleImportPage::drawTransPreview( ImportFileInfo *inInfo ) {
         ( mHoverLocal ? showLocal : showBundle ) ) {
 
         char *name = getSlotName( inInfo, row, mHoverSlot, mHoverLocal );
-        char *full = autoSprintf( "%s: %s", slotNames[ mHoverSlot ], name );
-        drawWrapped( full, LIST_LEFT, y, 44, 3 );
+        char *full = autoSprintf( "%s: %s", getTransSlotTitle( mHoverSlot ), name );
+        drawWrappedText( full, LIST_LEFT, y, 44, 3 );
         delete [] full;
         delete [] name;
         return;
         }
 
-    double local[ NUM_TRANS_SETTINGS ];
-    double bundle[ NUM_TRANS_SETTINGS ];
-    double defaults[ NUM_TRANS_SETTINGS ];
-
-    readTransSettings( row->localText, local );
-    readTransSettings( row->bundleText, bundle );
-    readTransSettings( NULL, defaults );
-
-    char both = ( showLocal && showBundle );
-    double *main = showBundle ? bundle : local;
-
-    int linesLeft = (int)( ( y - TRANS_BOTTOM ) / 15 );
-    int numHidden = 0;
-    int numShown = 0;
-
-    // differences first, then the other settings that aren't the default
-    for( int pass=0; pass<2; pass++ ) {
-        for( int i=0; i<NUM_TRANS_SETTINGS; i++ ) {
-            char differs = ( both && local[i] != bundle[i] );
-
-            if( differs != ( pass == 0 ) ||
-                ( ! differs && main[i] == defaults[i] ) ) {
-                continue;
-                }
-            if( linesLeft <= 1 ) {
-                numHidden++;
-                continue;
-                }
-
-            char *line = describeSetting( i, main[i] );
-
-            if( differs ) {
-                char *was = describeSetting( i, local[i] );
-                const char *value = strstr( was, ": " );
-
-                char *longLine = autoSprintf(
-                    "%s  (yours %s)", line,
-                    value != NULL ? value + 2 : was );
-                delete [] line;
-                delete [] was;
-                line = longLine;
-
-                setDrawColor( 1, 0.85, 0.3, 1 );
-                }
-            drawSmall( line, LIST_LEFT, y );
-            delete [] line;
-            setDrawColor( 1, 1, 1, 1 );
-
-            y -= 15;
-            linesLeft--;
-            numShown++;
-            }
-        }
-
-    setDrawColor( 0.6, 0.6, 0.6, 1 );
-
-    if( numHidden > 0 ) {
-        char *more = autoSprintf( "+ %d more settings..", numHidden );
-        drawSmall( more, LIST_LEFT, y );
-        delete [] more;
-        }
-    else if( linesLeft > 0 ) {
-        drawSmall( "Hover a picture for its name", LIST_LEFT, y );
-        }
-    setDrawColor( 1, 1, 1, 1 );
+    drawTransSettings( row->localText, row->bundleText,
+                       showLocal, showBundle, "yours", LIST_LEFT, y,
+                       TRANS_BOTTOM, "Hover a picture for its name" );
     }
 
 
@@ -1772,44 +1655,6 @@ void EditorBundleImportPage::specialKeyDown( int inKeyCode ) {
 
 // draws text in lines of up to inPerLine characters, breaking at spaces
 // where it can, returns the new y
-static double drawWrapped( const char *inText, double inX, double inY,
-                           int inPerLine, int inMaxLines ) {
-    const char *next = inText;
-
-    for( int line=0; line<inMaxLines && next[0] != '\0'; line++ ) {
-        int length = (int)strlen( next );
-
-        if( length > inPerLine ) {
-            length = inPerLine;
-
-            int space = inPerLine;
-            while( space > 0 && next[ space ] != ' ' ) {
-                space--;
-                }
-            if( space > inPerLine / 2 ) {
-                length = space;
-                }
-            }
-
-        char *part = stringDuplicate( next );
-        part[ length ] = '\0';
-
-        doublePair pos = { inX, inY };
-        smallFont->drawString( part, pos, alignLeft );
-        delete [] part;
-
-        next += length;
-
-        while( next[0] == ' ' ) {
-            next++;
-            }
-        inY -= 16;
-        }
-    return inY;
-    }
-
-
-
 static void drawSmall( const char *inText, double inX, double inY ) {
     doublePair pos = { inX, inY };
     smallFont->drawString( inText, pos, alignLeft );
@@ -1915,7 +1760,7 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
         y -= 20;
 
         if( info->mDescription != NULL && info->mDescription[0] != '\0' ) {
-            y = drawWrapped( info->mDescription, DETAIL_LEFT, y, 62, 3 );
+            y = drawWrappedText( info->mDescription, DETAIL_LEFT, y, 62, 3 );
             y -= 4;
             }
 

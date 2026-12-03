@@ -66,6 +66,7 @@ EditorExportPage.cpp \
 EditorBundleImportPage.cpp \
 EditorSyncPage.cpp \
 clickBoxes.cpp \
+transView.cpp \
 dataSync.cpp \
 dataChanges.cpp \
 downloadProcess.cpp \
