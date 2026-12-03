@@ -18,6 +18,9 @@
 #define BOX_CALL 3
 
 
+class Button;
+
+
 // Clickable things made while drawing, such as in list rows.  Each is
 // drawn, lit on hover and hit tested from one call, so anything that can
 // be clicked looks it.
@@ -54,7 +57,11 @@ class ClickBoxes {
         // false if nothing usable is there
         char click( float inX, float inY, int *outAction, int *outArg );
 
-        // for the box under the pointer, NULL if none
+        // gives a real button a hint while the pointer is on it, call after
+        // start
+        void hintFor( Button &inButton, const char *inHint );
+
+        // for the box or button under the pointer, NULL if none
         const char *getHint();
 
     protected:

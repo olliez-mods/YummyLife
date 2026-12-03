@@ -20,6 +20,13 @@ extern Font *smallFont;
 #define ROW_X -450
 #define ROW_HALF_WIDTH 150
 #define TEXT_X -250
+#define HINT_Y -340
+
+static const FloatColor rowFills[2] = { { 0.25, 0.25, 0.25, 1 },
+                                        { 0.35, 0.35, 0.35, 1 } };
+static const FloatColor rowHover = { 0.45, 0.45, 0.45, 1 };
+static const FloatColor selectedFill = { 0.35, 0.35, 0, 1 };
+static const FloatColor selectedHover = { 0.45, 0.45, 0.05, 1 };
 
 
 EditorSyncPage::EditorSyncPage()
@@ -282,19 +289,23 @@ void EditorSyncPage::step() {
 
 
 
+void EditorSyncPage::pointerMove( float inX, float inY ) {
+    mBoxes.pointerAt( inX, inY );
+    }
+
+
+
+void EditorSyncPage::pointerDrag( float inX, float inY ) {
+    pointerMove( inX, inY );
+    }
+
+
+
 void EditorSyncPage::pointerUp( float inX, float inY ) {
-    if( syncWasDataReplaced() ||
-        inX < ROW_X - ROW_HALF_WIDTH || inX > ROW_X + ROW_HALF_WIDTH ) {
-        return;
-        }
-    double below = ROW_TOP + ROW_HEIGHT / 2 - inY;
+    int action, index;
 
-    if( below < 0 || below >= NUM_ROWS * ROW_HEIGHT ) {
-        return;
-        }
-    int index = mScroll + (int)( below / ROW_HEIGHT );
-
-    if( index < getNumVersions() ) {
+    if( mBoxes.click( inX, inY, &action, &index ) &&
+        index < getNumVersions() ) {
         select( index );
         updateVisible();
         }
@@ -345,6 +356,99 @@ static std::string describeAge( double inTime ) {
 
 
 
+void EditorSyncPage::drawVersionList() {
+    int num = getNumVersions();
+
+    for( int i=0; i<NUM_ROWS && mScroll + i < num && ! syncWasDataReplaced();
+         i++ ) {
+        int index = mScroll + i;
+        const SyncVersion &v = syncGetVersions()[ index ];
+
+        doublePair pos = { ROW_X, (double)( ROW_TOP - i * ROW_HEIGHT ) };
+
+        char selected = ( index == mSelected );
+        char synced = ( mHasMirror && v.tag == mMirrorTag );
+
+        mBoxes.drawRow( ROW_X - ROW_HALF_WIDTH, pos.y, 2 * ROW_HALF_WIDTH,
+                        ROW_HEIGHT,
+                        selected ? selectedFill : rowFills[ index % 2 ],
+                        selected ? selectedHover : rowHover, 0, index,
+                        synced ? "The version you last synced, kept on disk" :
+                        ( selected ?
+                          "Selected, press Download to see what changes" :
+                          "Click to select this version" ) );
+
+        doublePair textPos = { pos.x - ROW_HALF_WIDTH + 10, pos.y };
+
+        char *label = autoSprintf( "v%d%s", v.number,
+                                   index == 0 ? "   latest" : "" );
+        smallFont->drawString( label, textPos, alignLeft );
+        delete [] label;
+
+        if( synced ) {
+            setDrawColor( 0.5, 1, 0.5, 1 );
+            doublePair tagPos = { pos.x - 30, pos.y };
+            smallFont->drawString( "synced", tagPos, alignLeft );
+            }
+        if( v.time > 0 ) {
+            setDrawColor( 0.7, 0.7, 0.7, 1 );
+            doublePair agePos = { pos.x + ROW_HALF_WIDTH - 10, pos.y };
+            std::string age = describeAge( v.time );
+            smallFont->drawString( age.c_str(), agePos, alignRight );
+            }
+        }
+
+    if( num > NUM_ROWS && ! syncWasDataReplaced() ) {
+        int last = mScroll + NUM_ROWS;
+
+        if( last > num ) {
+            last = num;
+            }
+        char *count = autoSprintf( "%d - %d of %d", mScroll + 1, last, num );
+        setDrawColor( 1, 0.85, 0.3, 1 );
+        doublePair countPos = { ROW_X, -298 };
+        smallFont->drawString( count, countPos, alignCenter );
+        delete [] count;
+        }
+    setDrawColor( 1, 1, 1, 1 );
+    }
+
+
+
+void EditorSyncPage::drawHint() {
+    mBoxes.hintFor( mBackButton, "Back to the Export page" );
+    mBoxes.hintFor( mOHOLButton, "Versions of One Hour One Life's data" );
+    mBoxes.hintFor( mAHAPButton,
+                    "Versions of Another Hour Another Planet's data" );
+    mBoxes.hintFor( mCustomButton, "Use a repository address of your own" );
+    mBoxes.hintFor( mFetchButton,
+                    "List the versions that can be downloaded" );
+    mBoxes.hintFor( mNewerButton, "Move to newer versions" );
+    mBoxes.hintFor( mOlderButton, "Move to older versions" );
+    mBoxes.hintFor( mDownloadButton, isSavedSelected() ?
+                    "See what going back to it would change, no download" :
+                    "Download it and see what would change, "
+                    "nothing is replaced yet" );
+    mBoxes.hintFor( mSavedButton,
+                    "Go back to the version you last synced, "
+                    "without downloading" );
+    mBoxes.hintFor( mReplaceButton,
+                    "Overwrite your data, replaced files are backed up first" );
+    mBoxes.hintFor( mCancelButton, "Stop here, your data is left alone" );
+    mBoxes.hintFor( mChangesButton,
+                    "Export your changes before they are replaced" );
+    mBoxes.hintFor( mQuitButton, "The new data loads the next time you start" );
+
+    if( mBoxes.getHint() != NULL ) {
+        setDrawColor( 1, 0.9, 0.6, 1 );
+        doublePair pos = { 0, HINT_Y };
+        smallFont->drawString( mBoxes.getHint(), pos, alignCenter );
+        setDrawColor( 1, 1, 1, 1 );
+        }
+    }
+
+
+
 void EditorSyncPage::draw( doublePair inViewCenter,
                            double inViewSize ) {
     int state = syncGetState();
@@ -388,46 +492,12 @@ void EditorSyncPage::draw( doublePair inViewCenter,
     drawLine( line, 85 );
     delete [] line;
 
-    int num = getNumVersions();
+    // rows take no clicks while a version is being worked on
+    mBoxes.start( ! replaced && state != SYNC_DOWNLOADING &&
+                  state != SYNC_UNPACKING && state != SYNC_COMPARING );
 
-    for( int i=0; i<NUM_ROWS && mScroll + i < num && ! replaced; i++ ) {
-        int index = mScroll + i;
-        const SyncVersion &v = syncGetVersions()[ index ];
-
-        doublePair pos = { ROW_X, (double)( ROW_TOP - i * ROW_HEIGHT ) };
-
-        if( index == mSelected ) {
-            setDrawColor( 0.35, 0.35, 0, 1 );
-            }
-        else if( index % 2 ) {
-            setDrawColor( 0.35, 0.35, 0.35, 1 );
-            }
-        else {
-            setDrawColor( 0.25, 0.25, 0.25, 1 );
-            }
-        drawRect( pos, ROW_HALF_WIDTH, ROW_HEIGHT / 2 );
-
-        setDrawColor( 1, 1, 1, 1 );
-
-        doublePair textPos = { pos.x - ROW_HALF_WIDTH + 10, pos.y };
-
-        char *label = autoSprintf( "v%d%s", v.number,
-                                   index == 0 ? "   latest" : "" );
-        smallFont->drawString( label, textPos, alignLeft );
-        delete [] label;
-
-        if( mHasMirror && v.tag == mMirrorTag ) {
-            setDrawColor( 0.5, 1, 0.5, 1 );
-            doublePair tagPos = { pos.x - 30, pos.y };
-            smallFont->drawString( "synced", tagPos, alignLeft );
-            }
-        if( v.time > 0 ) {
-            setDrawColor( 0.7, 0.7, 0.7, 1 );
-            doublePair agePos = { pos.x + ROW_HALF_WIDTH - 10, pos.y };
-            std::string age = describeAge( v.time );
-            smallFont->drawString( age.c_str(), agePos, alignRight );
-            }
-        }
+    drawVersionList();
+    drawHint();
 
     setDrawColor( 1, 1, 1, 1 );
 

@@ -11,6 +11,7 @@
 #include "GamePage.h"
 #include "TextButton.h"
 #include "TextField.h"
+#include "clickBoxes.h"
 
 
 // Downloads a version of the game's data and replaces ours with it.
@@ -29,6 +30,8 @@ class EditorSyncPage : public GamePage, public ActionListener {
 
         virtual void makeActive( char inFresh );
 
+        virtual void pointerMove( float inX, float inY );
+        virtual void pointerDrag( float inX, float inY );
         virtual void pointerUp( float inX, float inY );
 
         virtual void specialKeyDown( int inKeyCode );
@@ -53,6 +56,13 @@ class EditorSyncPage : public GamePage, public ActionListener {
         TextButton mReplaceButton;
         TextButton mCancelButton;
         TextButton mQuitButton;
+
+        // the version rows, and the hint line
+        ClickBoxes mBoxes;
+
+        void drawVersionList();
+
+        void drawHint();
 
         // -1 before the first visit
         int mSource;

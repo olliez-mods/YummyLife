@@ -1,5 +1,7 @@
 #include "clickBoxes.h"
 
+#include "Button.h"
+
 #include "minorGems/game/Font.h"
 #include "minorGems/game/drawUtils.h"
 
@@ -172,6 +174,14 @@ char ClickBoxes::click( float inX, float inY, int *outAction, int *outArg ) {
             }
         }
     return false;
+    }
+
+
+
+void ClickBoxes::hintFor( Button &inButton, const char *inHint ) {
+    if( inButton.isVisible() && inButton.isMouseOver() ) {
+        mHint = inHint;
+        }
     }
 
 
