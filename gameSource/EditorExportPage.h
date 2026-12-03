@@ -58,10 +58,6 @@ class EditorExportPage : public GamePage, public ActionListener {
         
         TextButton mExportButton;
         TextButton mClearButton;
-        TextButton mModeButton;
-        
-        // what the mode button label shows, -1 before the first update
-        int mModeLabelReplace;
         TextButton mCopyHashButton;
         
         TextButton mCopyIDListButton;
@@ -72,6 +68,10 @@ class EditorExportPage : public GamePage, public ActionListener {
         TextField mExportDescriptionField;
 
         int mSelectionIndex;
+
+        // rows the list is scrolled by, and the row under the mouse or -1
+        int mListScroll;
+        int mHoverIndex;
 
         KeyLegend mKeyLegend;
 
@@ -84,6 +84,12 @@ class EditorExportPage : public GamePage, public ActionListener {
         
 
         void updateVisible();
+
+        // scrolls the list so the selected row is in view
+        void scrollToSelection();
+
+        // -1 if there is no row there
+        int getRowAt( float inX, float inY );
 
         void setErrorMessage( const char *inMessage );
         

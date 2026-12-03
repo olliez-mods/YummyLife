@@ -47,7 +47,6 @@ EditorExportPage::EditorExportPage()
           mBundleImportButton( mainFont, -210, 260, "Import" ),
           mExportButton( mainFont, 210, -205, "Export" ),
           mClearButton( mainFont, -450, -260, "Clear" ),
-          mModeButton( smallFont, -450, -215, "Mode: NEW" ),
           mCopyHashButton( smallFont, 540, -290, "Copy Hash" ),
           mCopyIDListButton( smallFont, -300, -230, "Copy ID List" ),
           mPasteIDListButton( smallFont, -300, -290, "Paste ID List" ),
@@ -78,7 +77,6 @@ EditorExportPage::EditorExportPage()
     
     addComponent( &mExportButton );
     addComponent( &mClearButton );
-    addComponent( &mModeButton );
     addComponent( &mCopyHashButton );
     addComponent( &mCopyIDListButton );
     addComponent( &mPasteIDListButton );
@@ -101,7 +99,6 @@ EditorExportPage::EditorExportPage()
     
     mExportButton.addActionListener( this );
     mClearButton.addActionListener( this );
-    mModeButton.addActionListener( this );
     mCopyHashButton.addActionListener( this );
     mCopyIDListButton.addActionListener( this );
     mPasteIDListButton.addActionListener( this );
@@ -110,7 +107,8 @@ EditorExportPage::EditorExportPage()
     
 
     mSelectionIndex = 0;
-    mModeLabelReplace = -1;
+    mListScroll = 0;
+    mHoverIndex = -1;
 
     addKeyClassDescription( &mKeyLegend, "Up/Down", "Change selection" );
     addKeyClassDescription( &mKeyLegend, "Ctr/Shft", "Bigger jumps" );
@@ -148,7 +146,39 @@ void EditorExportPage::updateSelection( SimpleVector<int> *inOldList ) {
     
     if( newIndex != -1 ) {
         mSelectionIndex = newIndex;
+        scrollToSelection();
         }
+    }
+
+
+
+void EditorExportPage::scrollToSelection() {
+    mListScroll = 0;
+
+    if( mSelectionIndex > 7 && getCurrentExportList()->size() > 12 ) {
+        mListScroll = mSelectionIndex - 7;
+        }
+    }
+
+
+
+int EditorExportPage::getRowAt( float inX, float inY ) {
+    // the faded ends of a long list don't count
+    if( inX < -200 || inX > 100 || inY < -200 || inY > 195 ) {
+        return -1;
+        }
+    // first row is centered on 150, rows are 30 high
+    float below = 165 + mListScroll * 30 - inY;
+
+    if( below < 0 ) {
+        return -1;
+        }
+    int row = (int)( below / 30 );
+
+    if( row >= getCurrentExportList()->size() ) {
+        return -1;
+        }
+    return row;
     }
 
 
@@ -199,17 +229,10 @@ void EditorExportPage::actionPerformed( GUIComponent *inTarget ) {
         
         updateVisible();
         }
-    else if( inTarget == &mModeButton ) {
-        SimpleVector<int> *list = getCurrentExportList();
-
-        if( mSelectionIndex >= 0 && mSelectionIndex < list->size() ) {
-            int id = list->getElementDirect( mSelectionIndex );
-
-            setExportObjectReplace( id, ! isExportObjectReplace( id ) );
-            }
-        }
     else if( inTarget == &mClearButton ) {
         clearExportBundle();
+        mSelectionIndex = 0;
+        mListScroll = 0;
         
         clearErrorMessage();
         
@@ -322,7 +345,6 @@ void EditorExportPage::updateVisible() {
     mExportTitleField.setVisible( listNotEmpty );
     mExportDescriptionField.setVisible( listNotEmpty );
     mClearButton.setVisible( listNotEmpty );
-    mModeButton.setVisible( listNotEmpty );
 
     char titleNotEmpty = false;
 
@@ -368,7 +390,7 @@ void EditorExportPage::updateVisible() {
 
 
 static void drawObjectList( SimpleVector<int> *inList,
-                            int inSelectionIndex = -1 ) {
+                            int inSelectionIndex, int inScroll ) {
 
     int num = inList->size();
         
@@ -385,9 +407,7 @@ static void drawObjectList( SimpleVector<int> *inList,
         
     double spacing = 30;
 
-    if( inSelectionIndex > 7 && num > 12 ) {    
-        pos.y += ( inSelectionIndex - 7 )  * spacing;
-        }
+    pos.y += inScroll * spacing;
         
 
     for( int i=0; i<num; i++ ) {
@@ -444,8 +464,19 @@ static void drawObjectList( SimpleVector<int> *inList,
             
         setDrawFade( fade );
 
-        smallFont->drawString( getObject( objID )->description,
-                               textPos, alignLeft );
+        char *name = stringDuplicate( getObject( objID )->description );
+
+        // leaves room for the mode on the right
+        int length = strlen( name );
+
+        while( length > 2 && smallFont->measureString( name ) > 215 ) {
+            length--;
+            name[ length ] = '\0';
+            name[ length - 1 ] = '.';
+            name[ length - 2 ] = '.';
+            }
+        smallFont->drawString( name, textPos, alignLeft );
+        delete [] name;
 
         char replaceMode = isExportObjectReplace( objID );
 
@@ -502,7 +533,12 @@ void EditorExportPage::draw( doublePair inViewCenter,
         
         // draw object under other stuff
         
-        int selectedID = currentList->getElementDirect( mSelectionIndex );
+        int shownIndex = mSelectionIndex;
+
+        if( mHoverIndex >= 0 && mHoverIndex < currentList->size() ) {
+            shownIndex = mHoverIndex;
+            }
+        int selectedID = currentList->getElementDirect( shownIndex );
         
         doublePair objDisplayPos = mClearButton.getPosition();
         
@@ -538,7 +574,15 @@ void EditorExportPage::draw( doublePair inViewCenter,
             drawKeyLegend( &mKeyLegend, legendPos );
             }
         
-        drawObjectList( getCurrentExportList(), mSelectionIndex );
+        drawObjectList( getCurrentExportList(), mSelectionIndex, mListScroll );
+
+        setDrawColor( 0.7, 0.7, 0.7, 1 );
+        doublePair hintPos = { -50, 185 };
+
+        if( mListScroll == 0 ) {
+            smallFont->drawString( "Click a line: NEW / REPLACE", hintPos,
+                                   alignCenter );
+            }
     
         if( mCurrentHash != NULL ) {
             // between the export list and the object picker
@@ -669,20 +713,6 @@ void EditorExportPage::draw( doublePair inViewCenter,
 
 
 void EditorExportPage::step() {
-    // keeps the mode button in step with the selected object
-    SimpleVector<int> *list = getCurrentExportList();
-
-    if( mSelectionIndex >= 0 && mSelectionIndex < list->size() ) {
-        int replace = isExportObjectReplace(
-            list->getElementDirect( mSelectionIndex ) );
-
-        if( replace != mModeLabelReplace ) {
-            mModeButton.setLabelText( replace ? "Mode: REPLACE" :
-                                      "Mode: NEW" );
-            mModeLabelReplace = replace;
-            }
-        }
-
     if( mSearchNeedsRedo ) {
         mObjectPicker.redoSearch( false );
         
@@ -707,6 +737,7 @@ void EditorExportPage::makeActive( char inFresh ) {
 
 
 void EditorExportPage::pointerMove( float inX, float inY ) {
+    mHoverIndex = getRowAt( inX, inY );
     }
 
 
@@ -730,6 +761,15 @@ void EditorExportPage::pointerUp( float inX, float inY ) {
         // click on list, make keyboard active on list again
         
         TextField::unfocusAll();
+        }
+
+    int row = getRowAt( inX, inY );
+
+    if( row != -1 ) {
+        int id = getCurrentExportList()->getElementDirect( row );
+
+        setExportObjectReplace( id, ! isExportObjectReplace( id ) );
+        mSelectionIndex = row;
         }
     }
 
@@ -761,6 +801,8 @@ void EditorExportPage::keyDown( unsigned char inASCII ) {
             if( mSelectionIndex > 0 && lastElement ) {
                 mSelectionIndex--;
                 }
+            mHoverIndex = -1;
+            scrollToSelection();
             
             mObjectPicker.redoSearch( false );
             
@@ -814,6 +856,11 @@ void EditorExportPage::specialKeyDown( int inKeyCode ) {
                 }
             break;
             }
+        }
+
+    if( inKeyCode == MG_KEY_UP || inKeyCode == MG_KEY_DOWN ) {
+        mHoverIndex = -1;
+        scrollToSelection();
         }
             
     }
