@@ -74,6 +74,10 @@ void changesSetAll( char inIncluded );
 
 int changesGetNumInExport();
 
+// changes in the export that were neither picked nor ticked on their own,
+// as indices into changesGet
+void changesGetAlong( std::vector<int> *outIndices );
+
 // single lines in the export that no picked object brings
 int changesGetNumLoose();
 const DataChange *changesGetLoose( int inIndex );

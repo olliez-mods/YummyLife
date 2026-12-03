@@ -865,6 +865,24 @@ int changesGetNumInExport() {
 
 
 
+void changesGetAlong( std::vector<int> *outIndices ) {
+    outIndices->clear();
+
+    for( size_t i=0; i<changes.size(); i++ ) {
+        const DataChange &c = changes[i];
+        int state = changesGetState( (int)i );
+
+        if( state == LINE_OUT ||
+            ( c.kind == CHANGE_OBJECT && state == LINE_IN ) ||
+            ( c.kind != CHANGE_OBJECT && loose.count( getKey( c ) ) > 0 ) ) {
+            continue;
+            }
+        outIndices->push_back( (int)i );
+        }
+    }
+
+
+
 int changesGetNumLoose() {
     return (int)loose.size();
     }

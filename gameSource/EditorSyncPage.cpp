@@ -34,6 +34,7 @@ EditorSyncPage::EditorSyncPage()
           mNewerButton( smallFont, -520, -265, "Newer" ),
           mOlderButton( smallFont, -380, -265, "Older" ),
           mDownloadButton( mainFont, 100, -180, "Download" ),
+          mSavedButton( smallFont, 200, 85, "Sync To Saved Copy" ),
           mReplaceButton( mainFont, 0, -180, "Replace My Data" ),
           mCancelButton( mainFont, 360, -180, "Cancel" ),
           mQuitButton( mainFont, 100, -180, "Quit Editor" ),
@@ -45,13 +46,13 @@ EditorSyncPage::EditorSyncPage()
           mMirrorSource( 0 ),
           mLocalVersion( -1 ) {
 
-    TextButton *buttons[12] = { &mBackButton, &mChangesButton,
+    TextButton *buttons[13] = { &mSavedButton, &mBackButton, &mChangesButton,
                                 &mOHOLButton, &mAHAPButton, &mCustomButton,
                                 &mFetchButton, &mNewerButton, &mOlderButton,
                                 &mDownloadButton, &mReplaceButton,
                                 &mCancelButton, &mQuitButton };
 
-    for( int i=0; i<12; i++ ) {
+    for( int i=0; i<13; i++ ) {
         addComponent( buttons[i] );
         buttons[i]->addActionListener( this );
         }
@@ -135,6 +136,15 @@ void EditorSyncPage::select( int inIndex ) {
 
 
 
+char EditorSyncPage::isSavedSelected() {
+    // a custom address may have changed since it was saved
+    return mHasMirror && mSelected < getNumVersions() &&
+        mListSource == mMirrorSource && mListSource != SYNC_SOURCE_CUSTOM &&
+        syncGetVersions()[ mSelected ].tag == mMirrorTag;
+    }
+
+
+
 void EditorSyncPage::setSource( int inSource ) {
     if( inSource == mSource ) {
         return;
@@ -174,6 +184,10 @@ void EditorSyncPage::updateVisible() {
 
     mDownloadButton.setVisible( idle && num > 0 &&
                                 state != SYNC_PLAN_READY );
+    mDownloadButton.setLabelText( isSavedSelected() ? "Use Saved Copy"
+                                                    : "Download" );
+    mSavedButton.setVisible( idle && mHasMirror &&
+                             state != SYNC_PLAN_READY );
     mReplaceButton.setVisible( idle && state == SYNC_PLAN_READY );
     mCancelButton.setVisible(
         ! replaced && ( state == SYNC_PLAN_READY ||
@@ -229,7 +243,16 @@ void EditorSyncPage::actionPerformed( GUIComponent *inTarget ) {
         select( mSelected + NUM_ROWS );
         }
     else if( inTarget == &mDownloadButton ) {
-        syncStartDownload( mSelected );
+        if( isSavedSelected() ) {
+            syncStartFromMirror();
+            }
+        else {
+            syncStartDownload( mSelected );
+            }
+        }
+    else if( inTarget == &mSavedButton ) {
+        TextField::unfocusAll();
+        syncStartFromMirror();
         }
     else if( inTarget == &mReplaceButton ) {
         syncStartReplace();

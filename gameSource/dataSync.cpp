@@ -505,6 +505,8 @@ static int numUnpacked = 0;
 static DataCompare compare;
 // first compares with the old mirror, to count your changes
 static char comparingMirror = false;
+// replacing from the mirror we already have, nothing was downloaded
+static char fromMirror = false;
 
 static std::vector<DataDiff> plan;
 static int planUpdated = 0;
@@ -788,6 +790,7 @@ char syncStartDownload( int inVersionIndex ) {
         return false;
         }
     planSource = fetchSource;
+    fromMirror = false;
     stopDates();
     planTag = versions[ inVersionIndex ].tag;
     planRepo = getRepoURL( fetchSource );
@@ -1003,6 +1006,41 @@ static void beginCompare( char inWithMirror ) {
 
 
 
+static char isGameData( const std::string &inRoot ) {
+    return isDirectory( inRoot + "/objects" ) &&
+        pathExists( inRoot + "/dataVersionNumber.txt" );
+    }
+
+
+
+char syncStartFromMirror() {
+    if( ( state != SYNC_IDLE && state != SYNC_VERSIONS_READY &&
+          state != SYNC_PLAN_READY && state != SYNC_FAILED ) ||
+        dataReplaced ) {
+        return false;
+        }
+    int source;
+    std::string tag;
+
+    // a missing or broken copy would take our data with it
+    if( ! syncGetMirrorInfo( &source, &tag ) ||
+        ! isGameData( SYNC_MIRROR_DIR ) ) {
+        fail( "There is no usable saved copy, download one." );
+        return false;
+        }
+    stopDates();
+    planSource = source;
+    planTag = tag;
+    planYours = -1;
+    fromMirror = true;
+
+    beginCompare( true );
+    status = "Comparing with the saved " + planTag;
+    return true;
+    }
+
+
+
 static void finishUnpack() {
     gzclose( archive );
     archive = NULL;
@@ -1010,8 +1048,7 @@ static void finishUnpack() {
 
     std::string incoming = SYNC_INCOMING_DIR;
 
-    if( ! isDirectory( incoming + "/objects" ) ||
-        ! pathExists( incoming + "/dataVersionNumber.txt" ) ) {
+    if( ! isGameData( incoming ) ) {
         fail( "That archive doesn't look like game data." );
         return;
         }
@@ -1037,8 +1074,16 @@ static void finishCompare() {
                 planYours++;
                 }
             }
-        beginCompare( false );
-        return;
+        if( ! fromMirror ) {
+            beginCompare( false );
+            return;
+            }
+        // the mirror is also what we are replacing with
+        if( compare.mDiffs.size() == 0 ) {
+            state = versions.size() > 0 ? SYNC_VERSIONS_READY : SYNC_IDLE;
+            status = "Your data already matches the saved " + planTag + ".";
+            return;
+            }
         }
     plan = compare.mDiffs;
     planUpdated = 0;
@@ -1111,7 +1156,8 @@ static void replaceFailed( const std::string &inPath ) {
 // false on failure
 static char replaceOne( const DataDiff &inDiff ) {
     const std::string &path = inDiff.path;
-    std::string from = std::string( SYNC_INCOMING_DIR ) + "/" + path;
+    std::string from = std::string( fromMirror ? SYNC_MIRROR_DIR :
+                                    SYNC_INCOMING_DIR ) + "/" + path;
 
     if( inDiff.status != DIFF_REMOVED ) {
         // nothing is overwritten or deleted without a copy
@@ -1183,6 +1229,13 @@ static void removeCaches() {
 static void finishReplace() {
     removeCaches();
     writeFile( backupDir + "/changes.txt", backupList );
+
+    if( fromMirror ) {
+        // the mirror and its info stay as they are
+        state = SYNC_DONE;
+        status = "Done.";
+        return;
+        }
 
     remove( SYNC_INFO );
 

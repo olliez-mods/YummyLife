@@ -116,6 +116,10 @@ void syncStepDates( int inFirst, int inCount );
 // downloads and unpacks one version, then works out what would change
 char syncStartDownload( int inVersionIndex );
 
+// works out what going back to the mirror would change, nothing is
+// downloaded
+char syncStartFromMirror();
+
 // only valid from SYNC_PLAN_READY
 char syncStartReplace();
 

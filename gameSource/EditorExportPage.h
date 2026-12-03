@@ -19,6 +19,8 @@
 #include "Picker.h"
 #include "clickBoxes.h"
 
+#include <vector>
+
 #include "objectBank.h"
 
 #include "keyLegend.h"
@@ -87,6 +89,21 @@ class EditorExportPage : public GamePage, public ActionListener {
         void boxClicked( int inAction, int inArg );
 
         void drawExportList();
+        void drawAlongRow( int inRow, int inIndex, double inY );
+
+        // changes listed under the picked lines, because they come along
+        std::vector<int> mAlong;
+
+        void updateAlong();
+
+        // the picked objects and single lines
+        int getNumPicked();
+
+        // the heading above the come-along lines, -1 if there are none
+        int getHeadingRow();
+
+        // moves the selection off the heading
+        void skipHeading( int inDirection );
 
         // rows the list is scrolled by, and the row under the mouse or -1
         int mListScroll;

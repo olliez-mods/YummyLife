@@ -49,6 +49,7 @@ class EditorSyncPage : public GamePage, public ActionListener {
         TextButton mOlderButton;
 
         TextButton mDownloadButton;
+        TextButton mSavedButton;
         TextButton mReplaceButton;
         TextButton mCancelButton;
         TextButton mQuitButton;
@@ -74,6 +75,9 @@ class EditorSyncPage : public GamePage, public ActionListener {
         int getNumVersions();
 
         void select( int inIndex );
+
+        // the selected version is the one in the mirror
+        char isSavedSelected();
 
         void updateVisible();
 

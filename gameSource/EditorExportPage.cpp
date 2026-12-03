@@ -225,8 +225,48 @@ void EditorExportPage::updateSelection( SimpleVector<int> *inOldList ) {
 
 
 
-int EditorExportPage::getNumRows() {
+int EditorExportPage::getNumPicked() {
     return getCurrentExportList()->size() + changesGetNumLoose();
+    }
+
+
+
+int EditorExportPage::getHeadingRow() {
+    return mAlong.size() > 0 ? getNumPicked() : -1;
+    }
+
+
+
+int EditorExportPage::getNumRows() {
+    int num = getNumPicked();
+
+    if( mAlong.size() > 0 ) {
+        num += 1 + (int)mAlong.size();
+        }
+    return num;
+    }
+
+
+
+void EditorExportPage::updateAlong() {
+    mAlong.clear();
+
+    if( changesAreReady() ) {
+        changesGetAlong( &mAlong );
+        }
+    }
+
+
+
+void EditorExportPage::skipHeading( int inDirection ) {
+    if( mSelectionIndex != getHeadingRow() ) {
+        return;
+        }
+    mSelectionIndex += inDirection;
+
+    if( mSelectionIndex < 0 || mSelectionIndex >= getNumRows() ) {
+        mSelectionIndex -= 2 * inDirection;
+        }
     }
 
 
@@ -276,28 +316,47 @@ int EditorExportPage::getRowAt( float inX, float inY ) {
 void EditorExportPage::removeRow( int inRow ) {
     SimpleVector<int> *currentList = getCurrentExportList();
 
-    if( inRow < 0 || inRow >= getNumRows() ) {
+    if( inRow < 0 || inRow >= getNumRows() || inRow == getHeadingRow() ) {
         return;
         }
+    std::string note;
+
     if( inRow < currentList->size() ) {
         removeExportObject( currentList->getElementDirect( inRow ) );
         }
-    else {
+    else if( inRow < getNumPicked() ) {
         changesRemoveLoose( inRow - currentList->size() );
         }
+    else {
+        int index = mAlong[ inRow - getHeadingRow() - 1 ];
+
+        if( changesGetState( index ) == LINE_IN ) {
+            changesToggle( index, &note );
+            }
+        else {
+            note = "Something in the export needs it.";
+            }
+        }
     changesRefreshState();
+    updateAlong();
 
     // the selection stays on the same line where it can
     if( mSelectionIndex > inRow ||
         ( mSelectionIndex > 0 && mSelectionIndex >= getNumRows() ) ) {
         mSelectionIndex--;
         }
+    skipHeading( 1 );
     mHoverIndex = -1;
     scrollList( 0 );
 
     mObjectPicker.redoSearch( false );
 
     updateVisible();
+
+    if( note.size() > 0 ) {
+        setErrorMessage( note.c_str() );
+        mMessageGood = true;
+        }
     }
 
 
@@ -323,6 +382,7 @@ void EditorExportPage::boxClicked( int inAction, int inArg ) {
     else if( inAction == BOX_PREV || inAction == BOX_NEXT ) {
         scrollList( inAction == BOX_NEXT ? NUM_LIST_ROWS : -NUM_LIST_ROWS );
         mSelectionIndex = mListScroll;
+        skipHeading( 1 );
         }
     else if( inAction == BOX_TICK ) {
         if( inArg < getNumChanges() ) {
@@ -351,7 +411,9 @@ void EditorExportPage::actionPerformed( GUIComponent *inTarget ) {
             oldList.push_back_other( getCurrentExportList() );
             
             addExportObject( obj );
-            
+            changesRefreshState();
+            updateAlong();
+                        
             updateSelection( &oldList );
 
             mSearchNeedsRedo = true;
@@ -489,9 +551,10 @@ void EditorExportPage::actionPerformed( GUIComponent *inTarget ) {
                 }
             
             delete [] listText;
-            
-            
-            
+
+            changesRefreshState();
+            updateAlong();
+
             int oldSelection = mSelectionIndex;
             
             updateSelection( &oldList );
@@ -521,6 +584,8 @@ void EditorExportPage::actionPerformed( GUIComponent *inTarget ) {
 
 
 void EditorExportPage::updateVisible() {
+    updateAlong();
+
     char listNotEmpty = ( getNumRows() > 0 );
     
     mExportTitleField.setVisible( listNotEmpty );
@@ -592,15 +657,16 @@ static void drawSmallObject( int inID, double inScale, doublePair inPos ) {
 
 
 
-static void drawChangePreview( int inIndex ) {
-    const DataChange &c = changesGet()[ inIndex ];
-
+static void drawChangePreview( const DataChange &c ) {
     int ids[4] = { c.id, 0, 0, 0 };
     int num = 1;
 
-    if( c.kind == CHANGE_TRANSITION && c.status != DIFF_REMOVED ) {
+    if( c.kind == CHANGE_TRANSITION ) {
+        // a deleted one is only left in the mirror
+        std::string folder = c.status == DIFF_REMOVED ?
+            SYNC_MIRROR_DIR "/transitions/" : "transitions/";
         std::string data;
-        syncReadFile( "transitions/" + c.name + ".txt", &data );
+        syncReadFile( folder + c.name + ".txt", &data );
 
         sscanf( c.name.c_str(), "%d_%d", &( ids[0] ), &( ids[1] ) );
         sscanf( data.c_str(), "%d %d", &( ids[2] ), &( ids[3] ) );
@@ -751,9 +817,65 @@ void EditorExportPage::drawChangesPanel() {
         doublePair detailPos = { PANEL_LEFT, -117 };
         drawCut( c.detail, detailPos, PANEL_RIGHT - PANEL_LEFT );
 
-        drawChangePreview( mChangeHover );
+        drawChangePreview( changesGet()[ mChangeHover ] );
         }
     setDrawColor( 1, 1, 1, 1 );
+    }
+
+
+
+void EditorExportPage::drawAlongRow( int inRow, int inIndex, double inY ) {
+    const DataChange &c = changesGet()[ inIndex ];
+
+    char needed = ( changesGetState( inIndex ) != LINE_IN );
+    char selected = ( inRow == mSelectionIndex );
+
+    mBoxes.drawRow( LIST_LEFT - 6, inY, LIST_RIGHT - LIST_LEFT + 10, LIST_ROW,
+                    selected ? selectedFill : faintFills[ inRow % 2 ],
+                    selected ? selectedHover : faintHover,
+                    BOX_SELECT, inRow, NULL );
+
+    const char *status = "EDIT";
+    FloatColor color = replaceColor;
+
+    if( c.status == DIFF_ADDED ) {
+        status = "NEW";
+        color = newColor;
+        }
+    else if( c.status == DIFF_REMOVED ) {
+        status = "GONE";
+        color = goneColor;
+        }
+    // dimmer than what was picked
+    setDrawColor( 0.75 * color.r, 0.75 * color.g, 0.75 * color.b, 1 );
+    doublePair statusPos = { LIST_LEFT + 6, inY };
+    smallFont->drawString( status, statusPos, alignLeft );
+
+    const char *kinds[4] = { "obj", "trans", "cat", "files" };
+
+    setDrawColor( 0.55, 0.55, 0.55, 1 );
+    doublePair kindPos = { ID_RIGHT, inY };
+    smallFont->drawString( kinds[ c.kind ], kindPos, alignRight );
+
+    if( selected ) {
+        setDrawColor( selectedColor );
+        }
+    else {
+        setDrawColor( 0.75, 0.75, 0.75, 1 );
+        }
+    doublePair namePos = { NAME_LEFT, inY };
+    drawCut( c.label, namePos, needed ? NAME_WIDE - 28 : NAME_WIDE );
+
+    if( needed ) {
+        setDrawColor( 0.55, 0.75, 1, 1 );
+        doublePair notePos = { LIST_RIGHT, inY };
+        smallFont->drawString( "needed", notePos, alignRight );
+        }
+    else {
+        mBoxes.draw( LIST_RIGHT - REMOVE_WIDE, inY, REMOVE_WIDE, BOX_HIGH,
+                     "X", BOX_PLAIN, goneColor, BOX_REMOVE, inRow,
+                     "Leave it out, My Changes can tick it again" );
+        }
     }
 
 
@@ -767,6 +889,18 @@ void EditorExportPage::drawExportList() {
     for( int r=0; r<NUM_LIST_ROWS && mListScroll + r < num; r++ ) {
         int i = mListScroll + r;
         double y = LIST_TOP - r * LIST_ROW;
+
+        if( i == getHeadingRow() ) {
+            setDrawColor( 0.55, 0.75, 1, 1 );
+            doublePair headPos = { LIST_LEFT + 6, y - 4 };
+            smallFont->drawString( "Comes along with these:", headPos,
+                                   alignLeft );
+            continue;
+            }
+        if( i > getNumPicked() ) {
+            drawAlongRow( i, mAlong[ i - getHeadingRow() - 1 ], y );
+            continue;
+            }
 
         std::string name;
         char *idText;
@@ -813,15 +947,20 @@ void EditorExportPage::drawExportList() {
                 c->kind == CHANGE_TRANSITION ? "trans" : "cat" );
             idColor.r = idColor.g = idColor.b = 0.8;
 
-            if( c->status == DIFF_REMOVED ) {
-                setDrawColor( goneColor );
+            const char *status = "EDIT";
+            FloatColor color = replaceColor;
+
+            if( c->status == DIFF_ADDED ) {
+                status = "NEW";
+                color = newColor;
                 }
-            else {
-                setDrawColor( replaceColor );
+            else if( c->status == DIFF_REMOVED ) {
+                status = "GONE";
+                color = goneColor;
                 }
+            setDrawColor( color );
             doublePair statusPos = { LIST_LEFT + 6, y };
-            smallFont->drawString( c->status == DIFF_REMOVED ?
-                                   "REMOVE" : "EDIT", statusPos, alignLeft );
+            smallFont->drawString( status, statusPos, alignLeft );
             }
 
         setDrawColor( idColor );
@@ -830,16 +969,9 @@ void EditorExportPage::drawExportList() {
             drawString( idText, idPos, alignRight );
         delete [] idText;
 
-        std::string cut = name;
-
-        while( name.size() > 0 &&
-               smallFont->measureString( cut.c_str() ) > NAME_WIDE ) {
-            name.erase( name.size() - 1 );
-            cut = name + "..";
-            }
         setDrawColor( rowText );
         doublePair namePos = { NAME_LEFT, y };
-        smallFont->drawString( cut.c_str(), namePos, alignLeft );
+        drawCut( name, namePos, NAME_WIDE );
 
         mBoxes.draw( LIST_RIGHT - REMOVE_WIDE, y, REMOVE_WIDE, BOX_HIGH, "X",
                      BOX_PLAIN, goneColor, BOX_REMOVE, i,
@@ -859,13 +991,21 @@ void EditorExportPage::drawExportList() {
                      last < num ? BOX_PLAIN : BOX_UNUSABLE, textColor,
                      BOX_NEXT, 0, "Show the lines below" );
 
-        char *count = autoSprintf( "%d - %d of %d", mListScroll + 1, last,
-                                   num );
+        // the heading isn't a line
+        int heading = getHeadingRow();
+        char headed = heading >= 0;
+
+        char *count = autoSprintf(
+            "%d - %d of %d",
+            mListScroll + 1 - ( headed && mListScroll > heading ),
+            last - ( headed && last > heading ),
+            num - headed );
         setDrawColor( 1, 0.85, 0.3, 1 );
         doublePair countPos = { LIST_LEFT + 132, LIST_PAGE_Y };
         smallFont->drawString( count, countPos, alignLeft );
         delete [] count;
         }
+
     setDrawColor( 1, 1, 1, 1 );
     }
 
@@ -877,6 +1017,7 @@ void EditorExportPage::draw( doublePair inViewCenter,
     SimpleVector<int> *currentList = getCurrentExportList();
 
     mBoxes.start( true );
+    updateAlong();
 
     setDrawColor( 0.3, 0.3, 0.3, 1 );
     drawRect( DIVIDER_X - 1, -165, DIVIDER_X + 1, 225 );
@@ -892,7 +1033,8 @@ void EditorExportPage::draw( doublePair inViewCenter,
         
         int shownIndex = mSelectionIndex;
 
-        if( mHoverIndex >= 0 && mHoverIndex < getNumRows() ) {
+        if( mHoverIndex >= 0 && mHoverIndex < getNumRows() &&
+            mHoverIndex != getHeadingRow() ) {
             shownIndex = mHoverIndex;
             }
         int selectedID = shownIndex < currentList->size() ?
@@ -934,6 +1076,20 @@ void EditorExportPage::draw( doublePair inViewCenter,
             }
         
         drawExportList();
+
+        // single lines and come-along ones
+        if( ! mShowChanges || mChangeHover < 0 ) {
+            if( mAlong.size() > 0 && shownIndex > getHeadingRow() ) {
+                drawChangePreview(
+                    changesGet()[ mAlong[ shownIndex -
+                                          getHeadingRow() - 1 ] ] );
+                }
+            else if( shownIndex >= currentList->size() &&
+                     shownIndex < getNumPicked() ) {
+                drawChangePreview(
+                    *changesGetLoose( shownIndex - currentList->size() ) );
+                }
+            }
 
         if( ! mShowChanges ) {
             // between the export list and the object picker
@@ -1272,6 +1428,7 @@ void EditorExportPage::specialKeyDown( int inKeyCode ) {
         }
 
     if( inKeyCode == MG_KEY_UP || inKeyCode == MG_KEY_DOWN ) {
+        skipHeading( inKeyCode == MG_KEY_DOWN ? 1 : -1 );
         mHoverIndex = -1;
         scrollToSelection();
         }
