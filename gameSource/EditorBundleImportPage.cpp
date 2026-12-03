@@ -648,6 +648,10 @@ void EditorBundleImportPage::boxClicked( int inAction, int inArg ) {
         updateVisible();
         }
     else if( inAction == BOX_SUGGESTION ) {
+        if( info->mObjectFlags.getElementDirect( inArg ) == IMPORT_FLAG_REF ) {
+            // the button says use, not overwrite
+            *( info->mObjectActions.getElement( inArg ) ) = IMPORT_ACTION_SKIP;
+            }
         applyTarget( inArg, info->mSuggestedIDs.getElementDirect( inArg ) );
         }
     else if( inAction == BOX_TRANS ) {
@@ -808,8 +812,9 @@ void EditorBundleImportPage::drawObjectRow( ImportFileInfo *inInfo,
         else {
             mBoxes.draw( pickLeft, inY, PICK_WIDE, BOX_HIGH, "Pick Mine",
                          BOX_PLAIN, textColor, BOX_PICK, o,
-                         needed ? "Choose one of yours for recipes to use" :
-                                  "Choose which of yours this replaces" );
+                         needed && action != IMPORT_ACTION_REPLACE ?
+                         "Choose one of yours for recipes to use" :
+                         "Choose which of yours this replaces" );
             }
         }
 
@@ -1945,7 +1950,15 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
     setDrawColor( 1, 1, 1, 1 );
 
     if( mPickObject != -1 && info != NULL ) {
-        drawSmall( "Click yours that stands for:", LIST_LEFT + 6, 215 );
+        char use =
+            info->mObjectFlags.getElementDirect( mPickObject ) ==
+            IMPORT_FLAG_REF &&
+            info->mObjectActions.getElementDirect( mPickObject ) !=
+            IMPORT_ACTION_REPLACE;
+
+        drawSmall( use ? "Click yours for recipes to use as:" :
+                         "Click yours to overwrite with:",
+                   LIST_LEFT + 6, 215 );
 
         char *fitName = fitText(
             info->mObjectNames.getElementDirect( mPickObject ), 36 );

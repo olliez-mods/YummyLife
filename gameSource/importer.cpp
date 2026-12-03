@@ -2798,17 +2798,24 @@ char importSetTarget( int inIndex, int inObject, int inTargetID,
     int oldTarget = *target;
     int oldAction = *action;
 
-    // its own ID needs no target
-    *target = inTargetID;
-
-    if( inTargetID == info->mObjectIDs.getElementDirect( inObject ) ) {
-        *target = 0;
-        }
-    // a needed object was never exported, so ours is used, not overwritten
+    // a needed object was never exported, so ours is used as it is, unless
+    // overwriting was already chosen
     *action = IMPORT_ACTION_REPLACE;
 
-    if( info->mObjectFlags.getElementDirect( inObject ) == IMPORT_FLAG_REF ) {
+    if( info->mObjectFlags.getElementDirect( inObject ) == IMPORT_FLAG_REF &&
+        oldAction != IMPORT_ACTION_REPLACE ) {
         *action = IMPORT_ACTION_SKIP;
+        }
+
+    *target = inTargetID;
+
+    // its own ID needs no target, except to say that a different object
+    // there will do
+    if( inTargetID == info->mObjectIDs.getElementDirect( inObject ) &&
+        ! ( *action == IMPORT_ACTION_SKIP &&
+            info->mObjectStates.getElementDirect( inObject ) ==
+            IMPORT_STATE_DIFFERENT ) ) {
+        *target = 0;
         }
 
     std::string clash = importGetTargetClash( inIndex );
