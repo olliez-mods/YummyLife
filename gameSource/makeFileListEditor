@@ -64,6 +64,10 @@ emotion.cpp \
 exporter.cpp \
 EditorExportPage.cpp \
 EditorBundleImportPage.cpp \
+EditorSyncPage.cpp \
+dataSync.cpp \
+dataChanges.cpp \
+downloadProcess.cpp \
 importer.cpp \
 importPreview.cpp \
 settingsToggle.cpp \

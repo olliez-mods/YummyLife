@@ -75,6 +75,7 @@ static char importReplaceMode = false;
 // bundle object ID -> IMPORT_ACTION_*, for the file being imported
 static SimpleVector<int> importActionIDs;
 static SimpleVector<int> importActionValues;
+static SimpleVector<int> importTargetValues;
 
 static SimpleVector<char*> importReportLines;
 
@@ -91,6 +92,17 @@ static int getImportAction( int inBundleObjectID ) {
         return IMPORT_ACTION_REPLACE;
         }
     return IMPORT_ACTION_ADD;
+    }
+
+
+
+static int getImportTarget( int inBundleObjectID ) {
+    for( int i=0; i<importTargetValues.size(); i++ ) {
+        if( importActionIDs.getElementDirect( i ) == inBundleObjectID ) {
+            return importTargetValues.getElementDirect( i );
+            }
+        }
+    return 0;
     }
 
 
@@ -135,6 +147,10 @@ static void remapSounds( SoundUsage *inUsage ) {
 
 
 static char *remapSounds( char *inUsageString ) {
+    if( strstr( inUsageString, "-1:" ) == inUsageString ) {
+        // re-printing an empty slot would lose its volume
+        return stringDuplicate( inUsageString );
+        }
     SoundUsage u = scanSoundUsage( inUsageString );
 
     remapSounds( &u );    
@@ -866,8 +882,15 @@ static float initLoaderStepInternal( char inSaveIntoDataDirs = false,
 
                 char *skipName =
                     readObjectName( currentDataBlock, currentDataLength );
-                importReportLines.push_back(
-                    autoSprintf( "SKIP  %d  %s", id, skipName ) );
+                if( getImportTarget( id ) > 0 ) {
+                    importReportLines.push_back(
+                        autoSprintf( "SKIP  %d  %s  (using my %d)",
+                                     id, skipName, getImportTarget( id ) ) );
+                    }
+                else {
+                    importReportLines.push_back(
+                        autoSprintf( "SKIP  %d  %s", id, skipName ) );
+                    }
                 delete [] skipName;
                 }
             else if( id > -1 ) {
@@ -962,6 +985,11 @@ static float initLoaderStepInternal( char inSaveIntoDataDirs = false,
 
                         int idToWrite = id;
 
+                        if( getImportAction( id ) == IMPORT_ACTION_REPLACE &&
+                            getImportTarget( id ) > 0 ) {
+                            idToWrite = getImportTarget( id );
+                            }
+
                         if( getImportAction( id ) != IMPORT_ACTION_REPLACE ) {
                             idToWrite = nextObjectNumber;
 
@@ -1042,7 +1070,14 @@ static float initLoaderStepInternal( char inSaveIntoDataDirs = false,
                             readObjectName( currentDataBlock,
                                             currentDataLength );
 
-                        if( id != idToWrite ) {
+                        if( getImportAction( id ) == IMPORT_ACTION_REPLACE &&
+                            idToWrite == getImportTarget( id ) &&
+                            id != idToWrite ) {
+                            importReportLines.push_back(
+                                autoSprintf( "REPLACE  %d => %d  %s",
+                                             id, idToWrite, reportName ) );
+                            }
+                        else if( id != idToWrite ) {
                             importReportLines.push_back(
                                 autoSprintf( "ADD  %d => %d  %s",
                                              id, idToWrite, reportName ) );
@@ -1484,6 +1519,7 @@ ImportFileInfo::ImportFileInfo( const char *inDirName,
 
     mHasTransitions = false;
     mHasCategories = false;
+    mIsChanges = false;
     }
 
 
@@ -1503,6 +1539,8 @@ static void freeTransRow( ImportTransRow *inRow ) {
 
 
 ImportFileInfo::~ImportFileInfo() {
+    mChangeLines.deallocateStringElements();
+
     delete [] mDirName;
     delete [] mFileName;
 
@@ -1579,6 +1617,16 @@ static void readMetaBlock( ImportFileInfo *inInfo,
             }
         else if( strstr( lines[i], "categories=1" ) == lines[i] ) {
             inInfo->mHasCategories = true;
+            }
+        else if( strstr( lines[i], "changes=1" ) == lines[i] ) {
+            inInfo->mIsChanges = true;
+            inInfo->mHasCategories = true;
+            }
+        else if( strstr( lines[i], "removeTrans=" ) == lines[i] ||
+                 strstr( lines[i], "removeMember=" ) == lines[i] ||
+                 strstr( lines[i], "removeAnim=" ) == lines[i] ||
+                 strstr( lines[i], "context" ) == lines[i] ) {
+            inInfo->mChangeLines.push_back( stringDuplicate( lines[i] ) );
             }
         else if( strstr( lines[i], "description=" ) == lines[i] ) {
             inInfo->mDescription = stringDuplicate( &( lines[i][12] ) );
@@ -1708,10 +1756,6 @@ static char isObjectIdenticalToLocal( int inID, unsigned char *inData,
             char **parts = split( &( line[7] ), ",", &numParts );
 
             for( int j=0; j<numParts; j++ ) {
-                if( strstr( parts[j], "-1:" ) == parts[j] ) {
-                    // re-printing an empty slot would lose its volume
-                    continue;
-                    }
                 char *newPart = remapSounds( parts[j] );
                 delete [] parts[j];
                 parts[j] = newPart;
@@ -1761,7 +1805,158 @@ static char isObjectIdenticalToLocal( int inID, unsigned char *inData,
 
 
 
+static std::vector<std::string> getChangeFields( const char *inLine,
+                                                 const char *inKey );
+
+
+
+// animation text with comparable line endings and sound lists
+// inRemap maps the bundle's sound IDs to ours
+static std::string cleanAnimText( const char *inText, char inRemap ) {
+    std::string clean;
+
+    int numLines = 0;
+    char **lines = split( inText, "\n", &numLines );
+
+    for( int i=0; i<numLines; i++ ) {
+        std::string line = lines[i];
+        delete [] lines[i];
+
+        while( line.size() > 0 && line[ line.size() - 1 ] == '\r' ) {
+            line.erase( line.size() - 1 );
+            }
+
+        if( line.compare( 0, 11, "soundParam=" ) == 0 ) {
+            size_t space = line.find( ' ' );
+
+            std::string usage = line.substr( 11, space == std::string::npos ?
+                                             space : space - 11 );
+            std::string rest = space == std::string::npos ?
+                "" : line.substr( space + 1 );
+
+            if( usage.compare( 0, 3, "-1:" ) != 0 ) {
+                char *usageText = stringDuplicate( usage.c_str() );
+                SoundUsage u = scanSoundUsage( usageText );
+                delete [] usageText;
+
+                if( inRemap ) {
+                    remapSounds( &u );
+                    }
+                usage = printSoundUsage( u );
+                clearSoundUsage( &u );
+                }
+            line = "soundParam=" + usage + " " + rest;
+            }
+        clean += line + "\n";
+        }
+    delete [] lines;
+
+    while( clean.size() > 0 && clean[ clean.size() - 1 ] == '\n' ) {
+        clean.erase( clean.size() - 1 );
+        }
+    return clean;
+    }
+
+
+
+// true if importing this object's animations would leave ours as they are
+// needs soundIDMap filled in from the bundle first
+static char areAnimsIdentical( ImportFileInfo *inInfo, int inID ) {
+    File dir( NULL, "animations" );
+
+    for( int i=0; i<scannedLoadBlockHeaders.size(); i++ ) {
+        char *header = scannedLoadBlockHeaders.getElementDirect( i );
+
+        int id = -1;
+        char slot[100] = "";
+
+        if( strstr( header, "anim " ) != header ||
+            sscanf( header, "anim %d %99s", &id, slot ) != 2 || id != inID ) {
+            continue;
+            }
+        char *fileName = autoSprintf( "%d_%s.txt", inID, slot );
+        File *file = dir.getChildFile( fileName );
+        delete [] fileName;
+
+        char *localText = NULL;
+
+        if( file->exists() ) {
+            localText = file->readFileContents();
+            }
+        delete file;
+
+        if( localText == NULL ) {
+            return false;
+            }
+        std::string bundleText(
+            (char *)scannedLoadDataBlocks.getElementDirect( i ),
+            scannedLoadDataBlockLengths.getElementDirect( i ) );
+
+        char same = ( cleanAnimText( bundleText.c_str(), true ) ==
+                      cleanAnimText( localText, false ) );
+        delete [] localText;
+
+        if( ! same ) {
+            return false;
+            }
+        }
+
+    for( int i=0; i<inInfo->mChangeLines.size(); i++ ) {
+        std::vector<std::string> f = getChangeFields(
+            inInfo->mChangeLines.getElementDirect( i ), "removeAnim" );
+
+        if( f.size() != 2 || atoi( f[0].c_str() ) != inID ) {
+            continue;
+            }
+        std::string fileName = f[0] + "_" + f[1] + ".txt";
+        File *file = dir.getChildFile( fileName.c_str() );
+        char exists = file->exists();
+        delete file;
+
+        if( exists ) {
+            return false;
+            }
+        }
+    return true;
+    }
+
+
+
 static void updateTransRows( ImportFileInfo *inInfo );
+
+
+
+// objects that may have moved to another ID, matched by name alone, so
+// only ever offered
+static void findSuggestions( ImportFileInfo *inInfo ) {
+    int num = 0;
+    ObjectRecord **all = getAllObjects( &num );
+
+    for( int i=0; i<inInfo->mObjectIDs.size(); i++ ) {
+        int state = inInfo->mObjectStates.getElementDirect( i );
+
+        if( state != IMPORT_STATE_NEW && state != IMPORT_STATE_DIFFERENT ) {
+            continue;
+            }
+        int id = inInfo->mObjectIDs.getElementDirect( i );
+        const char *name = inInfo->mObjectNames.getElementDirect( i );
+
+        int found = 0;
+        int numFound = 0;
+
+        for( int o=0; o<num; o++ ) {
+            if( all[o]->description != NULL &&
+                strcmp( all[o]->description, name ) == 0 ) {
+                found = all[o]->id;
+                numFound++;
+                }
+            }
+        if( numFound == 1 && found != id ) {
+            *( inInfo->mSuggestedIDs.getElement( i ) ) = found;
+            }
+        }
+    delete [] all;
+    }
 
 
 
@@ -1875,8 +2070,11 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
                 // filled in below, once all the sprites and sounds are known
                 inInfo->mLocalNames.push_back( stringDuplicate( "" ) );
                 inInfo->mObjectStates.push_back( IMPORT_STATE_NEW );
+                inInfo->mAnimsDiffer.push_back( false );
                 inInfo->mObjectActions.push_back( IMPORT_ACTION_ADD );
                 inInfo->mObjectDefaultActions.push_back( IMPORT_ACTION_ADD );
+                inInfo->mTargetIDs.push_back( 0 );
+                inInfo->mSuggestedIDs.push_back( 0 );
                 }
             else if( strstr( header, "trans " ) == header ) {
                 char transName[100];
@@ -1936,7 +2134,14 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
 
             if( local != NULL && local->description != NULL ) {
                 if( isObjectIdenticalToLocal( id, data, length ) ) {
-                    state = IMPORT_STATE_IDENTICAL;
+                    if( areAnimsIdentical( inInfo, id ) ) {
+                        state = IMPORT_STATE_IDENTICAL;
+                        }
+                    else {
+                        state = IMPORT_STATE_SAME_NAME;
+                        *( inInfo->mAnimsDiffer.getElement( objectIndex ) ) =
+                            true;
+                        }
                     }
                 else if( strcmp( local->description, name ) == 0 ) {
                     state = IMPORT_STATE_SAME_NAME;
@@ -1978,6 +2183,8 @@ static void previewImportFile( ImportFileInfo *inInfo ) {
 
             objectIndex++;
             }
+
+        findSuggestions( inInfo );
 
         updateTransRows( inInfo );
         }
@@ -2159,6 +2366,10 @@ static void beginImportBackup( ImportFileInfo *inInfo ) {
             continue;
             }
         int id = importActionIDs.getElementDirect( i );
+
+        if( importTargetValues.getElementDirect( i ) > 0 ) {
+            id = importTargetValues.getElementDirect( i );
+            }
 
         char *objName = autoSprintf( "%d.txt", id );
         backupOneFile( "objects", objName );
@@ -2503,7 +2714,112 @@ void importSetAllActions( int inIndex, char inReplace ) {
             action = IMPORT_ACTION_REPLACE;
             }
         *( info->mObjectActions.getElement( i ) ) = action;
+        *( info->mTargetIDs.getElement( i ) ) = 0;
         }
+    }
+
+
+
+// the ID of ours a bundle object stands on, 0 if it gets its own
+static int getUsedID( ImportFileInfo *inInfo, int inObject ) {
+    int action = inInfo->mObjectActions.getElementDirect( inObject );
+    int state = inInfo->mObjectStates.getElementDirect( inObject );
+
+    if( action == IMPORT_ACTION_ADD ) {
+        return 0;
+        }
+    if( inInfo->mTargetIDs.getElementDirect( inObject ) > 0 ) {
+        return inInfo->mTargetIDs.getElementDirect( inObject );
+        }
+    if( state == IMPORT_STATE_NEW ||
+        ( action == IMPORT_ACTION_SKIP && state == IMPORT_STATE_DIFFERENT ) ) {
+        return 0;
+        }
+    return inInfo->mObjectIDs.getElementDirect( inObject );
+    }
+
+
+
+std::string importGetTargetClash( int inIndex ) {
+    ImportFileInfo *info = importGetFileInfo( inIndex );
+
+    if( info == NULL ) {
+        return "";
+        }
+    for( int i=0; i<info->mObjectIDs.size(); i++ ) {
+        int target = info->mTargetIDs.getElementDirect( i );
+
+        if( target <= 0 || getUsedID( info, i ) != target ) {
+            continue;
+            }
+        for( int j=0; j<info->mObjectIDs.size(); j++ ) {
+            if( j != i && getUsedID( info, j ) == target ) {
+                char *text = autoSprintf(
+                    "Your %d is already taken by bundle object %d.",
+                    target, info->mObjectIDs.getElementDirect( j ) );
+                std::string result = text;
+                delete [] text;
+                return result;
+                }
+            }
+        }
+    return "";
+    }
+
+
+
+void importClearTarget( int inIndex, int inObject ) {
+    ImportFileInfo *info = importGetFileInfo( inIndex );
+
+    if( info == NULL || inObject < 0 || inObject >= info->mTargetIDs.size() ) {
+        return;
+        }
+    *( info->mTargetIDs.getElement( inObject ) ) = 0;
+    *( info->mObjectActions.getElement( inObject ) ) =
+        info->mObjectDefaultActions.getElementDirect( inObject );
+    }
+
+
+
+char importSetTarget( int inIndex, int inObject, int inTargetID,
+                      std::string *outError ) {
+    ImportFileInfo *info = importGetFileInfo( inIndex );
+
+    if( info == NULL || inObject < 0 || inObject >= info->mTargetIDs.size() ) {
+        return false;
+        }
+    if( getObject( inTargetID, true ) == NULL ) {
+        *outError = "That object isn't here.";
+        return false;
+        }
+    int *target = info->mTargetIDs.getElement( inObject );
+    int *action = info->mObjectActions.getElement( inObject );
+
+    int oldTarget = *target;
+    int oldAction = *action;
+
+    // its own ID needs no target
+    *target = inTargetID;
+
+    if( inTargetID == info->mObjectIDs.getElementDirect( inObject ) ) {
+        *target = 0;
+        }
+    // a needed object was never exported, so ours is used, not overwritten
+    *action = IMPORT_ACTION_REPLACE;
+
+    if( info->mObjectFlags.getElementDirect( inObject ) == IMPORT_FLAG_REF ) {
+        *action = IMPORT_ACTION_SKIP;
+        }
+
+    std::string clash = importGetTargetClash( inIndex );
+
+    if( clash.size() > 0 ) {
+        *target = oldTarget;
+        *action = oldAction;
+        *outError = clash;
+        return false;
+        }
+    return true;
     }
 
 
@@ -2619,8 +2935,12 @@ static int resolveBundleID( ImportFileInfo *inInfo, int inID, char inFinal ) {
 
     int action = inInfo->mObjectActions.getElementDirect( index );
     int state = inInfo->mObjectStates.getElementDirect( index );
+    int target = inInfo->mTargetIDs.getElementDirect( index );
 
     if( action == IMPORT_ACTION_SKIP ) {
+        if( target > 0 ) {
+            return target;
+            }
         // the local object stands in only if it is the same object
         if( state == IMPORT_STATE_IDENTICAL ||
             state == IMPORT_STATE_SAME_NAME ) {
@@ -2638,6 +2958,9 @@ static int resolveBundleID( ImportFileInfo *inInfo, int inID, char inFinal ) {
         return mapped;
         }
 
+    if( action == IMPORT_ACTION_REPLACE && target > 0 ) {
+        return target;
+        }
     if( action == IMPORT_ACTION_REPLACE && state != IMPORT_STATE_NEW ) {
         return inID;
         }
@@ -2934,6 +3257,31 @@ static std::string listMembers( const CategoryDef &inDef ) {
 
 
 
+// the ID of ours that a bundle object is, or would replace
+static int getLocalID( ImportFileInfo *inInfo, int inObject ) {
+    int target = inInfo->mTargetIDs.getElementDirect( inObject );
+
+    if( target > 0 &&
+        inInfo->mObjectActions.getElementDirect( inObject ) !=
+        IMPORT_ACTION_ADD ) {
+        return target;
+        }
+    return inInfo->mObjectIDs.getElementDirect( inObject );
+    }
+
+
+
+static char isInBundle( ImportFileInfo *inInfo, int inLocalID ) {
+    for( int i=0; i<inInfo->mObjectIDs.size(); i++ ) {
+        if( getLocalID( inInfo, i ) == inLocalID ) {
+            return true;
+            }
+        }
+    return false;
+    }
+
+
+
 static void addCategoryRow( ImportFileInfo *inInfo, int inCategory,
                             int inKind, const std::string &inKey,
                             const std::string &inText,
@@ -2960,8 +3308,7 @@ static void addCategoryRow( ImportFileInfo *inInfo, int inCategory,
     row.localIDs[1] = inLocalMember;
 
     if( inKind == IMPORT_TRANS_REMOVE ) {
-        row.outsideBundle =
-            ( inInfo->mObjectIDs.getElementIndex( inLocalMember ) == -1 );
+        row.outsideBundle = ! isInBundle( inInfo, inLocalMember );
         }
 
     row.enabled =
@@ -2999,17 +3346,102 @@ static std::string makeKey( const char *inFormat, int inA, int inB ) {
 static std::set<int> getReplacedIDs( ImportFileInfo *inInfo ) {
     std::set<int> replaced;
 
+    if( inInfo->mIsChanges ) {
+        return replaced;
+        }
+
     for( int i=0; i<inInfo->mObjectIDs.size(); i++ ) {
         if( inInfo->mObjectActions.getElementDirect( i ) ==
             IMPORT_ACTION_REPLACE &&
-            inInfo->mObjectStates.getElementDirect( i ) != IMPORT_STATE_NEW &&
+            ( inInfo->mObjectStates.getElementDirect( i ) != IMPORT_STATE_NEW ||
+              inInfo->mTargetIDs.getElementDirect( i ) > 0 ) &&
             // a needed object's wiring isn't all in the bundle
             inInfo->mObjectFlags.getElementDirect( i ) != IMPORT_FLAG_REF ) {
 
-            replaced.insert( inInfo->mObjectIDs.getElementDirect( i ) );
+            replaced.insert( getLocalID( inInfo, i ) );
             }
         }
     return replaced;
+    }
+
+
+
+// the tab separated fields after "key=", empty if the line has another key
+static std::vector<std::string> getChangeFields( const char *inLine,
+                                                 const char *inKey ) {
+    std::vector<std::string> fields;
+
+    size_t length = strlen( inKey );
+
+    if( strncmp( inLine, inKey, length ) != 0 || inLine[ length ] != '=' ) {
+        return fields;
+        }
+    std::string rest = &( inLine[ length + 1 ] );
+
+    while( rest.size() > 0 && rest[ rest.size() - 1 ] == '\r' ) {
+        rest.erase( rest.size() - 1 );
+        }
+    size_t start = 0;
+
+    while( true ) {
+        size_t tab = rest.find( '\t', start );
+
+        if( tab == std::string::npos ) {
+            fields.push_back( rest.substr( start ) );
+            return fields;
+            }
+        fields.push_back( rest.substr( start, tab - start ) );
+        start = tab + 1;
+        }
+    }
+
+
+
+// memberships the sender took out
+static void addListedMemberRemovals( ImportFileInfo *inInfo ) {
+    for( int i=0; i<inInfo->mChangeLines.size(); i++ ) {
+        std::vector<std::string> f = getChangeFields(
+            inInfo->mChangeLines.getElementDirect( i ), "removeMember" );
+
+        if( f.size() != 4 ) {
+            continue;
+            }
+        int parent = resolveMember( inInfo, atoi( f[0].c_str() ), f[2],
+                                    false );
+        int member = resolveMember( inInfo, atoi( f[1].c_str() ), f[3],
+                                    false );
+        CategoryDef local;
+
+        if( parent <= 0 || member <= 0 ||
+            ! readLocalCategory( parent, &local ) ||
+            ! categoryHas( local, member ) ) {
+            continue;
+            }
+        std::string localList = listMembers( local );
+        std::string pair = makeKey( "%d:%d", parent, member );
+
+        addCategoryRow( inInfo, IMPORT_CAT_MEMBER, IMPORT_TRANS_REMOVE,
+                        "rm" + pair,
+                        "- " + shortName( getLocalObjectName( member ) ) +
+                        "  in " + shortName( getLocalObjectName( parent ) ),
+                        0, 0, parent, member, NULL, localList.c_str() );
+        }
+    }
+
+
+
+// marked by the sender as something they didn't change, so ours wins
+static char isContext( ImportFileInfo *inInfo, const char *inKey,
+                       const char *inName ) {
+    for( int i=0; i<inInfo->mChangeLines.size(); i++ ) {
+        std::vector<std::string> f = getChangeFields(
+            inInfo->mChangeLines.getElementDirect( i ), inKey );
+
+        if( f.size() == 1 && f[0] == inName ) {
+            return true;
+            }
+        }
+    return false;
     }
 
 
@@ -3043,7 +3475,7 @@ static void updateCategoryRows( ImportFileInfo *inInfo ) {
 
         if( index != -1 ) {
             parentName = inInfo->mObjectNames.getElementDirect( index );
-            rebuild = ( replaced.count( bundleParent ) > 0 );
+            rebuild = ( replaced.count( getLocalID( inInfo, index ) ) > 0 );
             }
         std::string shortParent = shortName( parentName );
 
@@ -3075,9 +3507,11 @@ static void updateCategoryRows( ImportFileInfo *inInfo ) {
                 }
             int memberIndex = inInfo->mObjectIDs.getElementIndex( def.ids[m] );
 
-            if( memberIndex != -1 &&
-                inInfo->mObjectFlags.getElementDirect( memberIndex ) !=
-                IMPORT_FLAG_REF ) {
+            // a changes bundle only lists what the sender changed
+            if( inInfo->mIsChanges ||
+                ( memberIndex != -1 &&
+                  inInfo->mObjectFlags.getElementDirect( memberIndex ) !=
+                  IMPORT_FLAG_REF ) ) {
                 anyExportedMember = true;
                 }
             }
@@ -3093,6 +3527,15 @@ static void updateCategoryRows( ImportFileInfo *inInfo ) {
 
         if( haveLocal ) {
             localList = listMembers( local );
+            }
+
+        char *parentText = autoSprintf( "%d", bundleParent );
+        char keepOurs = haveLocal &&
+            isContext( inInfo, "contextCategory", parentText );
+        delete [] parentText;
+
+        if( keepOurs ) {
+            continue;
             }
 
         // patterns and probability sets only make sense complete
@@ -3163,9 +3606,10 @@ static void updateCategoryRows( ImportFileInfo *inInfo ) {
             int memberIndex = inInfo->mObjectIDs.getElementIndex( def.ids[m] );
 
             char memberExported =
-                ( memberIndex != -1 &&
-                  inInfo->mObjectFlags.getElementDirect( memberIndex ) !=
-                  IMPORT_FLAG_REF );
+                ( inInfo->mIsChanges ||
+                  ( memberIndex != -1 &&
+                    inInfo->mObjectFlags.getElementDirect( memberIndex ) !=
+                    IMPORT_FLAG_REF ) );
 
             // if we only have the category by reference, just the
             // exported objects join it
@@ -3216,6 +3660,10 @@ static void updateCategoryRows( ImportFileInfo *inInfo ) {
                                 bundleList.c_str(), localList.c_str() );
                 }
             }
+        }
+
+    if( inInfo->mIsChanges ) {
+        addListedMemberRemovals( inInfo );
         }
 
     if( replaced.size() == 0 ) {
@@ -3480,6 +3928,73 @@ int importGetNumCategoriesWritten() {
 
 // ---- transition rows
 
+// transitions the sender deleted
+static void addListedTransRemovals( ImportFileInfo *inInfo,
+                                    const std::set<std::string> &inCovered ) {
+    for( int i=0; i<inInfo->mChangeLines.size(); i++ ) {
+        std::vector<std::string> f = getChangeFields(
+            inInfo->mChangeLines.getElementDirect( i ), "removeTrans" );
+
+        int ids[4];
+        const char *suffix;
+
+        if( f.size() != 3 ||
+            ! parseTransName( f[0].c_str(),
+                              &( ids[0] ), &( ids[1] ), &suffix ) ) {
+            continue;
+            }
+        char found = true;
+
+        for( int k=0; k<2; k++ ) {
+            if( ids[k] > 0 ) {
+                ids[k] = resolveMember( inInfo, ids[k], f[ k + 1 ], false );
+
+                if( ids[k] <= 0 ) {
+                    found = false;
+                    }
+                }
+            }
+        if( ! found ) {
+            continue;
+            }
+        char *stem = autoSprintf( "%d_%d%s", ids[0], ids[1], suffix );
+        char *local = readTransFile( stem );
+
+        if( local == NULL || inCovered.count( stem ) > 0 ||
+            sscanf( local, "%d %d", &( ids[2] ), &( ids[3] ) ) != 2 ) {
+            if( local != NULL ) {
+                delete [] local;
+                }
+            delete [] stem;
+            continue;
+            }
+
+        ImportTransRow row;
+        row.kind = IMPORT_TRANS_REMOVE;
+        row.category = IMPORT_CAT_NONE;
+        row.bundleIndex = -1;
+        row.outsideBundle = false;
+        row.hasBundle = false;
+        row.hasLocal = true;
+        row.bundleText = NULL;
+        row.localText = local;
+
+        for( int k=0; k<4; k++ ) {
+            row.bundleIDs[k] = 0;
+            row.localIDs[k] = ids[k];
+            row.changed[k] = false;
+            }
+        row.enabled =
+            ( findString( &( inInfo->mKeptRemovals ), stem ) == -1 );
+        row.fileName = stem;
+        row.text = makeTransText( inInfo, ids, suffix, false );
+
+        inInfo->mTransRows.push_back( row );
+        }
+    }
+
+
+
 static void updateTransRows( ImportFileInfo *inInfo ) {
     for( int i=0; i<inInfo->mTransRows.size(); i++ ) {
         freeTransRow( inInfo->mTransRows.getElement( i ) );
@@ -3576,6 +4091,14 @@ static void updateTransRows( ImportFileInfo *inInfo ) {
                 }
             }
 
+        char keepOurs = false;
+
+        if( row.kind == IMPORT_TRANS_DIFFERS &&
+            isContext( inInfo, "contextTrans", name ) ) {
+            row.kind = IMPORT_TRANS_IDENTICAL;
+            keepOurs = true;
+            }
+
         row.enabled =
             ( row.kind == IMPORT_TRANS_NEW ||
               row.kind == IMPORT_TRANS_DIFFERS ) &&
@@ -3607,10 +4130,21 @@ static void updateTransRows( ImportFileInfo *inInfo ) {
             stringDuplicate( localName != NULL ? localName : name );
         row.text = makeTransText( inInfo, ids, suffix, true );
 
+        if( keepOurs ) {
+            char *kept = autoSprintf( "(yours kept)  %s", row.text );
+            delete [] row.text;
+            row.text = kept;
+            }
+
         if( localName != NULL ) {
             delete [] localName;
             }
         inInfo->mTransRows.push_back( row );
+        }
+
+    if( inInfo->mIsChanges ) {
+        addListedTransRemovals( inInfo, covered );
+        return;
         }
 
     if( ! inInfo->mHasTransitions ) {
@@ -3668,7 +4202,7 @@ static void updateTransRows( ImportFileInfo *inInfo ) {
                 if( getCategory( ids[k] ) != NULL ) {
                     usesCategory = true;
                     }
-                if( inInfo->mObjectIDs.getElementIndex( ids[k] ) == -1 ) {
+                if( ! isInBundle( inInfo, ids[k] ) ) {
                     outside = true;
                     }
                 }
@@ -3839,7 +4373,11 @@ static void applyTransitions( ImportFileInfo *inInfo ) {
 
         char *local = readTransFile( newName );
 
-        if( local == NULL || ! isTransTextSame( local, remapped ) ) {
+        if( local != NULL && isContext( inInfo, "contextTrans", name ) ) {
+            importReportLines.push_back(
+                autoSprintf( "TRANS KEEP  %s", newName ) );
+            }
+        else if( local == NULL || ! isTransTextSame( local, remapped ) ) {
             if( local != NULL ) {
                 backupOneFile( "transitions", fileName );
                 }
@@ -3908,11 +4446,13 @@ void importStartFile( int inIndex, char inReplace ) {
 
     importActionIDs.deleteAll();
     importActionValues.deleteAll();
+    importTargetValues.deleteAll();
 
     for( int i=0; i<info->mObjectIDs.size(); i++ ) {
         importActionIDs.push_back( info->mObjectIDs.getElementDirect( i ) );
         importActionValues.push_back(
             info->mObjectActions.getElementDirect( i ) );
+        importTargetValues.push_back( info->mTargetIDs.getElementDirect( i ) );
         }
 
     importReportLines.deallocateStringElements();
@@ -3936,8 +4476,58 @@ float importStepFile() {
 
 
 
+// animations the sender deleted from objects being replaced
+static void applyRemovedAnims( ImportFileInfo *inInfo ) {
+    std::set<int> done;
+
+    for( int i=0; i<inInfo->mChangeLines.size(); i++ ) {
+        std::vector<std::string> f = getChangeFields(
+            inInfo->mChangeLines.getElementDirect( i ), "removeAnim" );
+
+        if( f.size() != 2 || f[1].size() == 0 ||
+            f[1].find_first_not_of( "0123456789x" ) != std::string::npos ) {
+            continue;
+            }
+        int id = atoi( f[0].c_str() );
+        int index = inInfo->mObjectIDs.getElementIndex( id );
+
+        if( index == -1 ||
+            inInfo->mObjectActions.getElementDirect( index ) !=
+            IMPORT_ACTION_REPLACE ||
+            resolveBundleID( inInfo, id, true ) !=
+            getLocalID( inInfo, index ) ) {
+            continue;
+            }
+        id = getLocalID( inInfo, index );
+        char *fileName = autoSprintf( "%d_%s.txt", id, f[1].c_str() );
+
+        // already backed up along with the replaced object
+        File dir( NULL, "animations" );
+        File *file = dir.getChildFile( fileName );
+
+        if( file->exists() ) {
+            file->remove();
+            done.insert( id );
+            importReportLines.push_back(
+                autoSprintf( "ANIM REMOVE  %s", fileName ) );
+            }
+        delete file;
+        delete [] fileName;
+        }
+
+    if( done.size() > 0 ) {
+        File dir( NULL, "animations" );
+        File *cache = dir.getChildFile( "cache.fcz" );
+        cache->remove();
+        delete cache;
+        }
+    }
+
+
+
 void importFinishFile() {
     if( importCurrentInfo != NULL ) {
+        applyRemovedAnims( importCurrentInfo );
         applyCategories( importCurrentInfo );
         }
     applyTransitions( importCurrentInfo );

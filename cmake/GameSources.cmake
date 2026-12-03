@@ -154,6 +154,10 @@ set(EDITOR_SOURCE_FILES
     gameSource/emotion.cpp
     gameSource/exporter.cpp
     gameSource/EditorExportPage.cpp
+    gameSource/EditorSyncPage.cpp
+    gameSource/dataSync.cpp
+    gameSource/dataChanges.cpp
+    gameSource/downloadProcess.cpp
     gameSource/EditorBundleImportPage.cpp
     gameSource/importPreview.cpp
     gameSource/importer.cpp

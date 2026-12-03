@@ -4,6 +4,8 @@
 
 
 
+#include <string>
+
 #include "minorGems/ui/event/ActionListener.h"
 #include "minorGems/util/SimpleVector.h"
 
@@ -39,7 +41,10 @@ class EditorExportPage : public GamePage, public ActionListener {
         virtual void step();
   
         virtual void makeActive( char inFresh );
-        
+
+        // opens the My Changes panel
+        void showChanges();
+                
 
         virtual void pointerMove( float inX, float inY );
         virtual void pointerDown( float inX, float inY );
@@ -55,10 +60,16 @@ class EditorExportPage : public GamePage, public ActionListener {
 
         TextButton mObjectEditorButton;
         TextButton mBundleImportButton;
+        TextButton mSyncButton;
+        TextButton mChangesButton;
+        TextButton mRefreshButton;
+        TextButton mAllButton;
+        TextButton mNoneButton;
+        TextButton mPrevButton;
+        TextButton mNextButton;
         
         TextButton mExportButton;
         TextButton mClearButton;
-        TextButton mCopyHashButton;
         
         TextButton mCopyIDListButton;
         TextButton mPasteIDListButton;
@@ -77,7 +88,31 @@ class EditorExportPage : public GamePage, public ActionListener {
 
         char mSearchNeedsRedo;
         
-        char *mCurrentHash;
+        char mMessageGood;
+
+        // the panel takes the place of the object search
+        char mShowChanges;
+        // mirror the list was made against, empty before the first compare
+        std::string mListTag;
+        int mChangeScroll;
+        int mChangeHover;
+
+        void startCompare();
+
+        int getNumChanges();
+
+        // -1 if there is no panel row there
+        int getChangeRowAt( float inX, float inY );
+
+        void scrollChanges( int inBy );
+
+        void drawChangesPanel();
+
+        // picked objects or ticks changed
+        void selectionChanged();
+
+        // picked objects, then the single lines ticked in My Changes
+        int getNumRows();
         
         
         char *mCurrentErrorMessage;

@@ -1,3 +1,14 @@
+#ifndef EXPORTER_INCLUDED
+#define EXPORTER_INCLUDED
+
+
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "minorGems/util/SimpleVector.h"
+
 
 
 
@@ -31,6 +42,10 @@ int getExportCategoryCount();
 // export objects plus reference objects, sorted
 void getFullExportList( SimpleVector<int> *outList );
 
+// transition file names and category parents that go with the picked objects
+void getExportWiring( std::vector<std::string> *outTransNames,
+                      std::set<int> *outCategoryIDs );
+
 // call after the transitions or objects changed behind the exporter's back
 void refreshExportExtras();
 
@@ -61,11 +76,34 @@ char *getObjectIDListHash( SimpleVector<int> *inIDList );
 
 
 
-// finalizes and saves the bundle as an .oxp or .oxz file in the exports folder
-// depending on settings/compressExports.ini
-//
-// clears objects from export bundle (next call to addExportObject will add
-// an object to an empty bundle)
-// 
-// Returns true on success, false on failure
-char finalizeExportBundle( const char *inTitle, const char *inDescription );
+// everything that differs from a clean copy of the data, listed exactly,
+// so importing it doesn't rebuild the wiring of replaced objects
+typedef struct ExportChanges {
+        std::set<int> newIDs;
+        std::set<int> replaceIDs;
+
+        // category parents and members that the importer has to match
+        std::set<int> neededIDs;
+
+        // added or edited transitions, file names without .txt
+        std::vector<std::string> transNames;
+
+        // parent ID and category block body
+        std::vector< std::pair<int, std::string> > categories;
+
+        // removals
+        std::vector<std::string> metaLines;
+
+        // edits that are left out: object file text to send instead, in
+        // case the object is needed
+        std::map<int, std::string> originalObjects;
+    } ExportChanges;
+
+
+// leaves the current export bundle as it was
+char exportChangesBundle( const char *inTitle, const char *inDescription,
+                          const ExportChanges &inChanges,
+                          std::string *outFileName );
+
+
+#endif

@@ -11,6 +11,8 @@
 #include "message.h"
 
 #include "importer.h"
+#include "ObjectPickable.h"
+#include "TextField.h"
 #include "importPreview.h"
 #include "objectBank.h"
 
@@ -47,11 +49,22 @@ extern Font *smallFont;
 #define MAX_OBJECT_ROWS 12
 #define OBJECT_ROWS_BOTTOM -170
 
+// columns of an object row, from DETAIL_LEFT
+#define COMPARE_COLUMN 370
+#define NOTE_COLUMN 540
+#define PICK_WIDE 120
+
+
+static ObjectPickable targetPickable;
+
 
 
 EditorBundleImportPage::EditorBundleImportPage()
-        : mObjectEditorButton( mainFont, 0, 260, "Objects" ),
-          mExportEditorButton( mainFont, -210, 260, "Export" ),
+        : mTargetPicker( &targetPickable, -440, 20 ),
+          mCancelPickButton( smallFont, -440, -240, "Cancel" ),
+          mPickObject( -1 ),
+          mObjectEditorButton( mainFont, 0, 285, "Objects" ),
+          mExportEditorButton( mainFont, -165, 285, "Export" ),
           mLoadButton( mainFont, 300, 260, "Load Imports" ),
           mModeButton( smallFont, -540, -240, "Mode: ADD" ),
           mSkipIdenticalButton( smallFont, 480, -240, "Skip Identical" ),
@@ -87,6 +100,11 @@ EditorBundleImportPage::EditorBundleImportPage()
           mRestartNeeded( false ),
           mMessage( NULL ),
           mUndoDescription( NULL ) {
+
+    addComponent( &mTargetPicker );
+    mTargetPicker.addActionListener( this );
+    addComponent( &mCancelPickButton );
+    mCancelPickButton.addActionListener( this );
 
     addComponent( &mObjectEditorButton );
     addComponent( &mExportEditorButton );
@@ -212,6 +230,21 @@ void EditorBundleImportPage::updateVisible() {
 
     mUndoButton.setVisible( mUndoDescription != NULL && ! mImporting );
 
+    char picking = ( mPickObject != -1 );
+
+    mTargetPicker.setVisible( picking );
+    mCancelPickButton.setVisible( picking );
+
+    if( picking ) {
+        TextButton *hidden[7] = { &mLoadButton, &mModeButton, &mStartButton,
+                                  &mRemoveButton, &mDeleteButton,
+                                  &mSkipIdenticalButton, &mTransButton };
+        for( int i=0; i<7; i++ ) {
+            hidden[i]->setVisible( false );
+            }
+        mUndoButton.setVisible( false );
+        }
+
     updateSoundButtons();
     }
 
@@ -232,7 +265,7 @@ void EditorBundleImportPage::updateSoundButtons() {
         int state = 0;
 
         if( info != NULL && ! mImporting && ! mShowTrans &&
-            mPreviewObject >= 0 ) {
+            mPickObject == -1 && mPreviewObject >= 0 ) {
             state = importPreviewSoundState( info, mPreviewObject, i );
             }
 
@@ -343,6 +376,7 @@ void EditorBundleImportPage::select( int inIndex ) {
             }
         }
     mShowTrans = false;
+    mPickObject = -1;
 
     mDeleteArmed = false;
     mDeleteButton.setLabelText( "Delete Import" );
@@ -515,9 +549,128 @@ static int clampSelection( int inSelected ) {
 
 
 
+static char anyObjectNamed( const char *inSearch ) {
+    int numResults = 0;
+    int numRemaining = 0;
+
+    ObjectRecord **results =
+        searchObjects( inSearch, 0, 1, &numResults, &numRemaining );
+
+    if( results != NULL ) {
+        delete [] results;
+        }
+    return numResults > 0;
+    }
+
+
+
+void EditorBundleImportPage::startPicking( int inObject ) {
+    ImportFileInfo *info = importGetFileInfo( mSelected );
+
+    if( info == NULL ) {
+        return;
+        }
+    mPickObject = inObject;
+    setPreviewObject( inObject );
+    setMessage( NULL );
+
+    // starts on objects named like it, dropping words until some match
+    std::string name = info->mObjectNames.getElementDirect( inObject );
+    name = name.substr( 0, name.find( '#' ) );
+
+    while( name.size() > 0 && ! anyObjectNamed( name.c_str() ) ) {
+        size_t space = name.rfind( ' ' );
+        name = ( space == std::string::npos ) ? "" : name.substr( 0, space );
+        }
+
+    mTargetPicker.setSearchField( name.c_str() );
+    mTargetPicker.unselectObject();
+    updateVisible();
+    mTargetPicker.redoSearch( true );
+    }
+
+
+
+void EditorBundleImportPage::stopPicking() {
+    mPickObject = -1;
+    TextField::unfocusAll();
+    updateVisible();
+    }
+
+
+
+void EditorBundleImportPage::applyTarget( int inObject, int inTargetID ) {
+    std::string error;
+
+    if( importSetTarget( mSelected, inObject, inTargetID, &error ) ) {
+        setMessage( NULL );
+        }
+    else {
+        setMessage( error.c_str() );
+        }
+    importUpdateTransRows( mSelected );
+    updateVisible();
+    }
+
+
+
+// objects that are ours already need no picking
+static char canPickTarget( ImportFileInfo *inInfo, int inObject ) {
+    int state = inInfo->mObjectStates.getElementDirect( inObject );
+
+    return inInfo->mTargetIDs.getElementDirect( inObject ) > 0 ||
+        state == IMPORT_STATE_NEW || state == IMPORT_STATE_DIFFERENT;
+    }
+
+
+
+char EditorBundleImportPage::clickedTarget( ImportFileInfo *inInfo,
+                                            int inObject, float inX ) {
+    if( ! canPickTarget( inInfo, inObject ) ) {
+        return false;
+        }
+    int target = inInfo->mTargetIDs.getElementDirect( inObject );
+
+    if( inX >= DETAIL_RIGHT - PICK_WIDE ) {
+        if( target > 0 ) {
+            importClearTarget( mSelected, inObject );
+            setMessage( NULL );
+            importUpdateTransRows( mSelected );
+            updateVisible();
+            }
+        else {
+            startPicking( inObject );
+            }
+        return true;
+        }
+    int suggested = inInfo->mSuggestedIDs.getElementDirect( inObject );
+
+    if( target == 0 && suggested > 0 &&
+        inX >= DETAIL_LEFT + COMPARE_COLUMN &&
+        inX < DETAIL_LEFT + NOTE_COLUMN ) {
+        applyTarget( inObject, suggested );
+        return true;
+        }
+    return false;
+    }
+
+
+
 void EditorBundleImportPage::actionPerformed( GUIComponent *inTarget ) {
 
-    if( inTarget == &mObjectEditorButton ) {
+    if( inTarget == &mTargetPicker ) {
+        int picked = mTargetPicker.getSelectedObject();
+
+        if( picked > 0 && mPickObject != -1 ) {
+            int object = mPickObject;
+            stopPicking();
+            applyTarget( object, picked );
+            }
+        }
+    else if( inTarget == &mCancelPickButton ) {
+        stopPicking();
+        }
+    else if( inTarget == &mObjectEditorButton ) {
         setSignal( "objectEditor" );
         }
     else if( inTarget == &mExportEditorButton ) {
@@ -572,6 +725,10 @@ void EditorBundleImportPage::actionPerformed( GUIComponent *inTarget ) {
         importSetAllActions( mSelected, mModeReplace );
         importUpdateTransRows( mSelected );
         updateVisible();
+        }
+    else if( inTarget == &mStartButton &&
+             importGetTargetClash( mSelected ).size() > 0 ) {
+        setMessage( importGetTargetClash( mSelected ).c_str() );
         }
     else if( inTarget == &mStartButton ) {
         mImporting = true;
@@ -733,13 +890,14 @@ void EditorBundleImportPage::step() {
 
 
 void EditorBundleImportPage::makeActive( char inFresh ) {
+    mPickObject = -1;
     updateVisible();
     }
 
 
 
 void EditorBundleImportPage::pointerDown( float inX, float inY ) {
-    if( mImporting ) {
+    if( mImporting || mPickObject != -1 ) {
         return;
         }
 
@@ -791,12 +949,17 @@ void EditorBundleImportPage::pointerDown( float inX, float inY ) {
                 return;
                 }
 
+            if( clickedTarget( info, o, inX ) ) {
+                return;
+                }
+
             // add -> replace -> skip
             int action = info->mObjectActions.getElementDirect( o );
             int next = ( action + 1 ) % 3;
 
             char haveLocal =
-                ( info->mLocalNames.getElementDirect( o )[0] != '\0' );
+                ( info->mLocalNames.getElementDirect( o )[0] != '\0' ||
+                  info->mTargetIDs.getElementDirect( o ) > 0 );
 
             if( next == IMPORT_ACTION_REPLACE && ! haveLocal ) {
                 next = IMPORT_ACTION_SKIP;
@@ -830,7 +993,7 @@ void EditorBundleImportPage::pointerMove( float inX, float inY ) {
             }
         }
 
-    if( mImporting || mObjectRowCount == 0 ||
+    if( mImporting || mPickObject != -1 || mObjectRowCount == 0 ||
         inX < DETAIL_LEFT || inX > DETAIL_RIGHT ) {
         // keeps the last one, so the sound buttons can be reached
         return;
@@ -924,6 +1087,9 @@ static void drawTransCells( ImportFileInfo *inInfo, ImportTransRow *inRow,
 
             if( action != IMPORT_ACTION_SKIP ) {
                 fromBundle = true;
+                }
+            else if( inInfo->mTargetIDs.getElementDirect( index ) > 0 ) {
+                id = inInfo->mTargetIDs.getElementDirect( index );
                 }
             else if( state != IMPORT_STATE_IDENTICAL &&
                      state != IMPORT_STATE_SAME_NAME ) {
@@ -1045,6 +1211,9 @@ static void drawCategoryCell( ImportFileInfo *inInfo, int inID,
                                  CELL_WIDE - 10, CELL_HIGH - 10 );
         }
     else {
+        if( index != -1 && inInfo->mTargetIDs.getElementDirect( index ) > 0 ) {
+            inID = inInfo->mTargetIDs.getElementDirect( index );
+            }
         drawLocalPreviewObject( inID, center,
                                 CELL_WIDE - 10, CELL_HIGH - 10 );
         }
@@ -1305,8 +1474,10 @@ void EditorBundleImportPage::drawPreview( ImportFileInfo *inInfo ) {
     int state = inInfo->mObjectStates.getElementDirect( mPreviewObject );
 
     // side by side only when ours is different
+    int target = inInfo->mTargetIDs.getElementDirect( mPreviewObject );
+
     char compare = ( state == IMPORT_STATE_SAME_NAME ||
-                     state == IMPORT_STATE_DIFFERENT );
+                     state == IMPORT_STATE_DIFFERENT || target > 0 );
 
     char *name = fitText(
         inInfo->mObjectNames.getElementDirect( mPreviewObject ), 36 );
@@ -1326,6 +1497,7 @@ void EditorBundleImportPage::drawPreview( ImportFileInfo *inInfo ) {
 
         doublePair left = { middle - wide / 4, pictureY };
         drawLocalPreviewObject(
+            target > 0 ? target :
             inInfo->mObjectIDs.getElementDirect( mPreviewObject ),
             left, wide / 2 - 16, pictureHigh );
 
@@ -1357,7 +1529,7 @@ void EditorBundleImportPage::drawPreview( ImportFileInfo *inInfo ) {
 
 
 void EditorBundleImportPage::specialKeyDown( int inKeyCode ) {
-    if( mImporting ) {
+    if( mImporting || mPickObject != -1 ) {
         return;
         }
 
@@ -1445,6 +1617,10 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
 
         ImportFileInfo *info = importGetFileInfo( i );
 
+        if( mPickObject != -1 ) {
+            break;
+            }
+
         double y = ROW_TOP - r * ROW_HIGH;
 
         if( i == mSelected ) {
@@ -1480,14 +1656,14 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
         drawSmall( "folder, then press Load Imports.",
                    LIST_LEFT + 6, ROW_TOP - 36 );
         }
-    else if( numFiles > NUM_ROWS ) {
+    else if( numFiles > NUM_ROWS && mPickObject == -1 ) {
         char *more = autoSprintf( "%d bundles, use up/down to scroll",
                                   numFiles );
         drawSmall( more, LIST_LEFT + 6, ROW_TOP - NUM_ROWS * ROW_HIGH );
         delete [] more;
         }
 
-    if( mUndoDescription != NULL && ! mImporting ) {
+    if( mUndoDescription != NULL && ! mImporting && mPickObject == -1 ) {
         char *fitLast = fitText( mUndoDescription, 36 );
         char *last = autoSprintf( "Last: %s", fitLast );
         drawSmall( last, LIST_LEFT + 6, -210 );
@@ -1499,7 +1675,8 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
     // details of the selected bundle
     ImportFileInfo *info = NULL;
 
-    if( mSelected >= 0 && importGetFileInfo( mSelected ) != NULL ) {
+    if( mSelected >= 0 && importGetFileInfo( mSelected ) != NULL &&
+        mPickObject == -1 ) {
         drawPreview( importGetFileInfo( mSelected ) );
         }
 
@@ -1725,7 +1902,13 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                 const char *actionLabel = "ADD";
 
                 if( action == IMPORT_ACTION_REPLACE ) {
-                    if( state == IMPORT_STATE_DIFFERENT ) {
+                    int picked = info->mTargetIDs.getElementDirect( o );
+                    ObjectRecord *mine =
+                        picked > 0 ? getObject( picked, true ) : NULL;
+
+                    if( mine != NULL ?
+                        strcmp( mine->description, name ) != 0 :
+                        state == IMPORT_STATE_DIFFERENT ) {
                         // overwrites an object with a different name
                         setDrawColor( 1, 0.4, 0.4, 1 );
                         }
@@ -1750,6 +1933,11 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                     actionLabel = getNeededActionName( action, state );
 
                     if( action == IMPORT_ACTION_SKIP &&
+                        info->mTargetIDs.getElementDirect( o ) > 0 ) {
+                        actionLabel = "USE";
+                        setDrawColor( 0.55, 0.75, 1, 1 );
+                        }
+                    else if( action == IMPORT_ACTION_SKIP &&
                         state != IMPORT_STATE_IDENTICAL &&
                         state != IMPORT_STATE_SAME_NAME ) {
                         // the transitions have nothing to use
@@ -1816,7 +2004,7 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                     else {
                         setDrawColor( 1, 0.7, 0.4, 1 );
                         }
-                    drawSmall( noteText, DETAIL_LEFT + 640, rowY );
+                    drawSmall( noteText, DETAIL_LEFT + NOTE_COLUMN, rowY );
                     delete [] noteText;
                     }
 
@@ -1828,24 +2016,64 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                 drawSmall( text, DETAIL_LEFT + 80, rowY );
                 delete [] text;
 
-                text = fitText( name, 34 );
+                text = fitText( name, 28 );
                 drawSmall( text, DETAIL_LEFT + 130, rowY );
                 delete [] text;
 
+                int target = info->mTargetIDs.getElementDirect( o );
+                int suggested = info->mSuggestedIDs.getElementDirect( o );
+
+                if( canPickTarget( info, o ) ) {
+                    setDrawColor( 0.55, 0.75, 1, 1 );
+                    doublePair pickPos = { DETAIL_RIGHT, rowY };
+                    smallFont->drawString(
+                        target > 0 ? "Undo Pick" :
+                        ( needed ? "Use Which?" : "Replace Which?" ),
+                        pickPos, alignRight );
+                    }
+
                 // how it compares to the live object with the same ID
-                if( state == IMPORT_STATE_IDENTICAL ) {
+                if( target > 0 ) {
+                    ObjectRecord *mine = getObject( target, true );
+                    char *fitMine = fitText(
+                        mine != NULL ? mine->description : "?", 10 );
+                    if( action == IMPORT_ACTION_ADD ) {
+                        setDrawColor( 0.6, 0.6, 0.6, 1 );
+                        text = stringDuplicate( "adds a copy" );
+                        }
+                    else {
+                        setDrawColor( 0.55, 0.75, 1, 1 );
+                        text = autoSprintf( "my %d %s", target, fitMine );
+                        }
+                    drawSmall( text, DETAIL_LEFT + COMPARE_COLUMN, rowY );
+                    delete [] text;
+                    delete [] fitMine;
+                    }
+                else if( suggested > 0 ) {
+                    // stands out, a missed one makes a duplicate
+                    setDrawColor( 1, 0.7, 0.2, 1 );
+                    drawRect( DETAIL_LEFT + COMPARE_COLUMN - 4, rowY - 7,
+                              DETAIL_LEFT + NOTE_COLUMN - 8, rowY + 7 );
+                    setDrawColor( 0, 0, 0, 1 );
+                    text = autoSprintf( "use my %d?", suggested );
+                    drawSmall( text, DETAIL_LEFT + COMPARE_COLUMN, rowY );
+                    delete [] text;
+                    }
+                else if( state == IMPORT_STATE_IDENTICAL ) {
                     setDrawColor( 0.6, 0.6, 0.6, 1 );
-                    drawSmall( "identical locally", DETAIL_LEFT + 440, rowY );
+                    drawSmall( "identical locally", DETAIL_LEFT + COMPARE_COLUMN, rowY );
                     }
                 else if( state == IMPORT_STATE_SAME_NAME ) {
                     setDrawColor( 1, 0.85, 0.3, 1 );
-                    drawSmall( "differs from local", DETAIL_LEFT + 440, rowY );
+                    drawSmall( info->mAnimsDiffer.getElementDirect( o ) ?
+                               "animations differ" : "differs from local",
+                               DETAIL_LEFT + COMPARE_COLUMN, rowY );
                     }
                 else if( state == IMPORT_STATE_DIFFERENT ) {
                     setDrawColor( 1, 0.4, 0.4, 1 );
                     char *fitLocal = fitText( local, 14 );
                     text = autoSprintf( "CONFLICT %s", fitLocal );
-                    drawSmall( text, DETAIL_LEFT + 440, rowY );
+                    drawSmall( text, DETAIL_LEFT + COMPARE_COLUMN, rowY );
                     delete [] text;
                     delete [] fitLocal;
                     }
@@ -1855,6 +2083,34 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
         }
 
     setDrawColor( 1, 1, 1, 1 );
+
+    if( mPickObject != -1 && info != NULL ) {
+        drawSmall( "Click yours that stands for:", LIST_LEFT + 6, 215 );
+
+        char *fitName = fitText(
+            info->mObjectNames.getElementDirect( mPickObject ), 36 );
+        drawSmall( fitName, LIST_LEFT + 6, 197 );
+        delete [] fitName;
+        }
+    else if( info != NULL && info->mScanned && ! mImporting && ! mShowTrans ) {
+        int unused = 0;
+
+        for( int i=0; i<info->mSuggestedIDs.size(); i++ ) {
+            if( info->mSuggestedIDs.getElementDirect( i ) > 0 &&
+                info->mTargetIDs.getElementDirect( i ) == 0 ) {
+                unused++;
+                }
+            }
+        if( unused > 0 ) {
+            setDrawColor( 1, 0.7, 0.2, 1 );
+            char *warning = autoSprintf(
+                "Same name as one of yours, under another ID: %d  "
+                "(click \"use my\" to pick it)", unused );
+            drawSmall( warning, DETAIL_LEFT, -205 );
+            delete [] warning;
+            setDrawColor( 1, 1, 1, 1 );
+            }
+        }
 
     if( mImporting ) {
         char *progress = autoSprintf( "Importing...  %d%%",

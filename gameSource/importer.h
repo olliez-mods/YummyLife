@@ -2,6 +2,8 @@
 #define IMPORTER_INCLUDED
 
 
+#include <string>
+
 #include "minorGems/util/SimpleVector.h"
 
 
@@ -180,8 +182,18 @@ class ImportFileInfo {
         // IMPORT_STATE_* for each object
         SimpleVector<int> mObjectStates;
 
+        // true where only the animations set it apart from ours
+        SimpleVector<char> mAnimsDiffer;
+
         // IMPORT_FLAG_* for each object, from the bundle
         SimpleVector<int> mObjectFlags;
+
+        // one of our objects, picked to stand for a bundle object under
+        // another ID, 0 for none.  REPLACE overwrites it, SKIP uses it.
+        SimpleVector<int> mTargetIDs;
+
+        // the only object of ours with the same name, 0 for none
+        SimpleVector<int> mSuggestedIDs;
 
         // true if the exporter collected transitions, only then are local
         // ones removed
@@ -189,6 +201,12 @@ class ImportFileInfo {
 
         // same for categories and memberships
         char mHasCategories;
+
+        // an "all my changes" bundle, which lists its removals
+        char mIsChanges;
+
+        // removal lines from its meta block
+        SimpleVector<char*> mChangeLines;
 
         // from the bundle, parent ID and block text
         SimpleVector<int> mCategoryParents;
@@ -236,6 +254,17 @@ char importDeleteFile( int inIndex );
 // sets every object of a file: replace where an object with the same ID
 // exists locally and inReplace is true, add otherwise
 void importSetAllActions( int inIndex, char inReplace );
+
+
+// points a bundle object at one of ours, nothing about it is saved
+// false with a reason if it can't be
+char importSetTarget( int inIndex, int inObject, int inTargetID,
+                      std::string *outError );
+
+void importClearTarget( int inIndex, int inObject );
+
+// empty unless two bundle objects would end up on the same one of ours
+std::string importGetTargetClash( int inIndex );
 
 
 // lines about what the last import did, such as "ADD  30 => 6040  Name"

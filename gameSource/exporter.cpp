@@ -1,4 +1,6 @@
+#include <map>
 #include <set>
+#include <stdlib.h>
 #include <string>
 #include <vector>
 
@@ -12,6 +14,8 @@
 
 #include "minorGems/formats/encodingUtils.h"
 
+#include "dataSync.h"
+#include "exporter.h"
 #include "objectBank.h"
 #include "spriteBank.h"
 #include "animationBank.h"
@@ -48,6 +52,10 @@ static SimpleVector<int> refObjectIDs;
 // parent IDs
 static std::set<int> exportCategoryIDs;
 static char exportExtrasDirty = true;
+
+// object text to write in place of the live one
+static std::map<int, std::string> originalObjects;
+
 
 
 
@@ -287,6 +295,16 @@ int getExportCategoryCount() {
 
 
 
+void getExportWiring( std::vector<std::string> *outTransNames,
+                      std::set<int> *outCategoryIDs ) {
+    updateExportExtras();
+
+    *outTransNames = exportTransNames;
+    *outCategoryIDs = exportCategoryIDs;
+    }
+
+
+
 void getFullExportList( SimpleVector<int> *outList ) {
     updateExportExtras();
 
@@ -373,6 +391,16 @@ void addExportObject( int inObjectID ) {
     if( ! doesExportContain( inObjectID ) ) {
         currentBundleObjectIDs.push_back( inObjectID );
         sortBundleList();
+
+        // one that the synced data has is an edit of it, not a new object
+        char *path = autoSprintf( "%s/objects/%d.txt", SYNC_MIRROR_DIR,
+                                  inObjectID );
+        std::string text;
+
+        if( syncReadFile( path, &text ) ) {
+            replaceObjectIDs.insert( inObjectID );
+            }
+        delete [] path;
         exportExtrasDirty = true;
         }
     }
@@ -560,7 +588,7 @@ static char *makeSingleLine( const char *inText ) {
 
 
 // members are listed with names, so ones not in the bundle can be matched
-static void writeCategoryToFile( FILE *inFILE, CategoryRecord *inRecord ) {
+static std::string makeCategoryBody( CategoryRecord *inRecord ) {
     const char *type = "plain";
 
     if( inRecord->isPattern ) {
@@ -589,21 +617,57 @@ static void writeCategoryToFile( FILE *inFILE, CategoryRecord *inRecord ) {
         body += line;
         delete [] line;
         }
-
-    fprintf( inFILE, "category %d %d#%s", inRecord->parentID,
-             (int)body.size(), body.c_str() );
+    return body;
     }
 
 
 
-char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
-    
-    if( currentBundleObjectIDs.size() == 0 ) {
-        printf( "Export failed:  current bundle object list is empty.\n" );
-        
-        return false;
-        }
+typedef std::vector< std::pair<int, std::string> > CategoryBlocks;
 
+
+// sprite and sound IDs used by an object's file text
+static void addTextAssets( const std::string &inText,
+                           SimpleVector<int> *ioSprites,
+                           SimpleVector<int> *ioSounds ) {
+    int numLines = 0;
+    char **lines = split( inText.c_str(), "\n", &numLines );
+
+    for( int i=0; i<numLines; i++ ) {
+        int id = -1;
+
+        if( sscanf( lines[i], "spriteID=%d", &id ) == 1 ) {
+            if( id > 0 && ioSprites->getElementIndex( id ) == -1 ) {
+                ioSprites->push_back( id );
+                }
+            }
+        else if( strstr( lines[i], "sounds=" ) == lines[i] ) {
+            // slots split by , and sub sounds by #, each id:volume
+            const char *c = &( lines[i][7] );
+
+            while( c != NULL ) {
+                id = atoi( c );
+
+                if( id > 0 && ioSounds->getElementIndex( id ) == -1 ) {
+                    ioSounds->push_back( id );
+                    }
+                c = strpbrk( c, ",#" );
+
+                if( c != NULL ) {
+                    c++;
+                    }
+                }
+            }
+        delete [] lines[i];
+        }
+    delete [] lines;
+    }
+
+
+// writes the objects, references and transitions currently listed
+static char writeBundle( const char *inTitle, const char *inDescription,
+                         const CategoryBlocks &inCategories,
+                         const std::string &inMetaExtra,
+                         std::string *outFileName ) {
 
     File exportDir( NULL, "exports" );
     
@@ -617,11 +681,8 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
         return false;
         }
 
-    
-    sortBundleList();
 
-    // make sure the transitions and reference objects are current
-    refreshExportExtras();
+    sortBundleList();
 
     SimpleVector<int> fullList;
     getFullExportList( &fullList );
@@ -674,10 +735,10 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
                                   "formatVersion=%d\n"
                                   "title=%s\n"
                                   "description=%s\n"
-                                  "transitions=1\n"
-                                  "categories=1\n",
+                                  "%s",
                                   YUMMY_EXPORT_FORMAT_VERSION,
-                                  metaTitle, metaDescription );
+                                  metaTitle, metaDescription,
+                                  inMetaExtra.c_str() );
     delete [] metaTitle;
     delete [] metaDescription;
 
@@ -708,6 +769,13 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
     
     for( int i=0; i < fullList.size(); i++ ) {
         int objectID = fullList.getElementDirect( i );
+
+        if( originalObjects.count( objectID ) > 0 ) {
+            // only what the original uses, so left out edits don't travel
+            addTextAssets( originalObjects[ objectID ], &uniqueSpriteIDs,
+                           &uniqueSoundIDs );
+            continue;
+            }
 
         ObjectRecord *o = getObject( objectID );
 
@@ -1080,8 +1148,14 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
             }
     
         
+        if( originalObjects.count( objectID ) > 0 ) {
+            delete [] objectTextData;
+            objectTextData =
+                stringDuplicate( originalObjects[ objectID ].c_str() );
+            }
+
         // normalize line endings
-        
+
         char found;
         char *cleanedObjectTextData = 
             replaceAll( objectTextData, "\r\n", "\n", &found );
@@ -1119,15 +1193,11 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
     // categories, importers that don't know them skip them
     int numCategoriesWritten = 0;
 
-    for( std::set<int>::iterator it = exportCategoryIDs.begin();
-         it != exportCategoryIDs.end(); it++ ) {
-
-        CategoryRecord *r = getCategory( *it );
-
-        if( r != NULL ) {
-            writeCategoryToFile( outFILE, r );
-            numCategoriesWritten++;
-            }
+    for( size_t c=0; c<inCategories.size(); c++ ) {
+        fprintf( outFILE, "category %d %d#%s", inCategories[c].first,
+                 (int)inCategories[c].second.size(),
+                 inCategories[c].second.c_str() );
+        numCategoriesWritten++;
         }
 
 
@@ -1171,11 +1241,11 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
     if( SettingsManager::getIntSetting( "compressExports", 1 ) != 1 ) {
         // compression of exports disabled
         // stop here
+        if( outFileName != NULL ) {
+            *outFileName = oxpFileName;
+            }
         delete [] oxpFileName;
-        
-        // start new bundle only on full success
-        clearExportBundle();
-        
+
         return true;
         }
     
@@ -1290,20 +1360,115 @@ char finalizeExportBundle( const char *inTitle, const char *inDescription ) {
         }    
 
 
+    if( outFileName != NULL ) {
+        *outFileName = oxpFileName;
+        }
     delete [] oxpFileName;
 
-    
-    
+
+
     // don't keep base .oxp file around after export
     inFile->remove();
-    
+
     delete inFile;
-    
-    
-    
-    // start new bundle only on full success
-    clearExportBundle();
 
     return true;
+    }
+
+
+
+char exportChangesBundle( const char *inTitle, const char *inDescription,
+                          const ExportChanges &inChanges,
+                          std::string *outFileName ) {
+
+    // borrow the export lists, and put the user's back after
+    SimpleVector<int> savedIDs;
+    savedIDs.push_back_other( &currentBundleObjectIDs );
+
+    std::set<int> savedReplace = replaceObjectIDs;
+
+    currentBundleObjectIDs.deleteAll();
+    replaceObjectIDs = inChanges.replaceIDs;
+
+    std::set<int> chosen = inChanges.newIDs;
+    chosen.insert( inChanges.replaceIDs.begin(), inChanges.replaceIDs.end() );
+
+    for( std::set<int>::iterator it = chosen.begin(); it != chosen.end();
+         it++ ) {
+        currentBundleObjectIDs.push_back( *it );
+        }
+
+    std::set<int> refSet;
+
+    for( std::set<int>::const_iterator it = inChanges.neededIDs.begin();
+         it != inChanges.neededIDs.end(); it++ ) {
+        addReference( &refSet, *it );
+        }
+
+    exportTransNames = inChanges.transNames;
+
+    for( size_t t=0; t<exportTransNames.size(); t++ ) {
+        int ids[4] = { 0, 0, 0, 0 };
+        sscanf( exportTransNames[t].c_str(), "%d_%d", &( ids[0] ), &( ids[1] ) );
+
+        File folder( NULL, "transitions" );
+        File *file = folder.getChildFile(
+            ( exportTransNames[t] + ".txt" ).c_str() );
+
+        if( file->exists() ) {
+            char *text = file->readFileContents();
+
+            if( text != NULL ) {
+                sscanf( text, "%d %d", &( ids[2] ), &( ids[3] ) );
+                delete [] text;
+                }
+            }
+        delete file;
+
+        for( int k=0; k<4; k++ ) {
+            if( ids[k] > 0 ) {
+                addReference( &refSet, ids[k] );
+                }
+            }
+        }
+
+    refObjectIDs.deleteAll();
+
+    for( std::set<int>::iterator it = refSet.begin(); it != refSet.end();
+         it++ ) {
+        refObjectIDs.push_back( *it );
+        }
+    exportExtrasDirty = false;
+
+    originalObjects.clear();
+
+    for( int i=0; i<refObjectIDs.size(); i++ ) {
+        int id = refObjectIDs.getElementDirect( i );
+
+        std::map<int, std::string>::const_iterator it =
+            inChanges.originalObjects.find( id );
+
+        if( it != inChanges.originalObjects.end() ) {
+            originalObjects[ id ] = it->second;
+            }
+        }
+
+    std::string meta = "changes=1\n";
+
+    for( size_t i=0; i<inChanges.metaLines.size(); i++ ) {
+        meta += inChanges.metaLines[i] + "\n";
+        }
+
+    char success = writeBundle( inTitle, inDescription, inChanges.categories,
+                                meta, outFileName );
+
+    originalObjects.clear();
+
+    currentBundleObjectIDs.deleteAll();
+    currentBundleObjectIDs.push_back_other( &savedIDs );
+    replaceObjectIDs = savedReplace;
+    exportExtrasDirty = true;
+
+    return success;
     }
 

@@ -8,6 +8,7 @@
 
 #include "GamePage.h"
 #include "TextButton.h"
+#include "Picker.h"
 
 
 
@@ -38,6 +39,21 @@ class EditorBundleImportPage : public GamePage, public ActionListener {
         virtual void specialKeyDown( int inKeyCode );
 
     protected:
+
+        // for choosing which of ours a bundle object stands for
+        Picker mTargetPicker;
+        TextButton mCancelPickButton;
+
+        // bundle object being picked for, -1 for none
+        int mPickObject;
+
+        void startPicking( int inObject );
+        void stopPicking();
+
+        // a click on the pick controls of an object row
+        char clickedTarget( ImportFileInfo *inInfo, int inObject, float inX );
+
+        void applyTarget( int inObject, int inTargetID );
 
         TextButton mObjectEditorButton;
         TextButton mExportEditorButton;

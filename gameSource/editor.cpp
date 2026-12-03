@@ -65,6 +65,7 @@ int accountHmacVersionNumber = 0;
 #include "EditorScenePage.h"
 #include "EditorExportPage.h"
 #include "EditorBundleImportPage.h"
+#include "EditorSyncPage.h"
 
 #include "LoadingPage.h"
 
@@ -108,7 +109,7 @@ EditorCategoryPage *categoryPage;
 EditorScenePage *scenePage;
 EditorExportPage *exportPage;
 EditorBundleImportPage *bundleImportPage;
-
+EditorSyncPage *syncPage;
 LoadingPage *loadingPage;
 
 int loadingPhase = 0;
@@ -522,6 +523,7 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
     scenePage = new EditorScenePage;
     exportPage = new EditorExportPage;
     bundleImportPage = new EditorBundleImportPage;
+    syncPage = new EditorSyncPage;
     
     loadingPage = new LoadingPage;
     
@@ -580,6 +582,7 @@ void freeFrameDrawer() {
     delete scenePage;
     delete exportPage;
     delete bundleImportPage;
+    delete syncPage;
     
     delete loadingPage;
 
@@ -1448,6 +1451,21 @@ void drawFrame( char inUpdate ) {
                 }
             else if( exportPage->checkSignal( "bundleImport" ) ) {
                 currentGamePage = bundleImportPage;
+                currentGamePage->base_makeActive( true );
+                }
+            else if( exportPage->checkSignal( "dataSync" ) ) {
+                currentGamePage = syncPage;
+                currentGamePage->base_makeActive( true );
+                }
+            }
+        else if( currentGamePage == syncPage ) {
+            if( syncPage->checkSignal( "exportEditor" ) ) {
+                currentGamePage = exportPage;
+                currentGamePage->base_makeActive( true );
+                }
+            else if( syncPage->checkSignal( "dataChanges" ) ) {
+                currentGamePage = exportPage;
+                exportPage->showChanges();
                 currentGamePage->base_makeActive( true );
                 }
             }

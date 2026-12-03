@@ -222,3 +222,25 @@ how these files are checked out by git on Windows (though it matches the way
 the files are stored in the repository).
 
 After the final animation's text data, the file ends.
+
+
+
+
+Bundles from the export screen (YummyLife):
+
+The meta block has changes=1 in place of transitions=1 and categories=1.
+Nothing of the receiver's is removed unless the meta block names it.
+Fields are separated by tabs:
+
+removeTrans=name<tab>actorName<tab>targetName
+removeMember=parentID<tab>memberID<tab>parentName<tab>memberName
+removeAnim=objectID<tab>slot_number
+
+Transitions and pattern or probSet categories that the sender didn't change
+are marked, and are only added where the receiver doesn't have them:
+
+contextTrans=name
+contextCategory=parentID
+
+A category block for an existing plain category lists only the exported and
+added members.  New, pattern and probSet categories are listed whole.
