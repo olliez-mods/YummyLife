@@ -9,6 +9,7 @@
 #include "GamePage.h"
 #include "TextButton.h"
 #include "Picker.h"
+#include "clickBoxes.h"
 
 
 
@@ -36,6 +37,8 @@ class EditorBundleImportPage : public GamePage, public ActionListener {
 
         virtual void pointerMove( float inX, float inY );
 
+        virtual void pointerDrag( float inX, float inY );
+
         virtual void specialKeyDown( int inKeyCode );
 
     protected:
@@ -50,8 +53,15 @@ class EditorBundleImportPage : public GamePage, public ActionListener {
         void startPicking( int inObject );
         void stopPicking();
 
-        // a click on the pick controls of an object row
-        char clickedTarget( ImportFileInfo *inInfo, int inObject, float inX );
+        // the clickable things in the lists
+        ClickBoxes mBoxes;
+
+        void boxClicked( int inAction, int inArg );
+
+        void drawObjectRow( ImportFileInfo *inInfo, int inObject,
+                            double inY );
+
+        void drawTransRow( ImportFileInfo *inInfo, int inRow, double inY );
 
         void applyTarget( int inObject, int inTargetID );
 
@@ -101,11 +111,6 @@ class EditorBundleImportPage : public GamePage, public ActionListener {
 
         // rows that fit, even when the last page shows fewer
         int mObjectPageSize;
-
-        // where the "+ N more" notes were drawn, for clicks
-        // far off screen when not shown
-        double mMoreAboveY;
-        double mMoreBelowY;
 
         // true if the selected file will import in replace mode
         char mModeReplace;

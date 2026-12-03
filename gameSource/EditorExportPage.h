@@ -17,6 +17,7 @@
 #include "TextField.h"
 
 #include "Picker.h"
+#include "clickBoxes.h"
 
 #include "objectBank.h"
 
@@ -80,6 +81,13 @@ class EditorExportPage : public GamePage, public ActionListener {
 
         int mSelectionIndex;
 
+        // the clickable things in the lists
+        ClickBoxes mBoxes;
+
+        void boxClicked( int inAction, int inArg );
+
+        void drawExportList();
+
         // rows the list is scrolled by, and the row under the mouse or -1
         int mListScroll;
         int mHoverIndex;
@@ -125,6 +133,10 @@ class EditorExportPage : public GamePage, public ActionListener {
 
         // -1 if there is no row there
         int getRowAt( float inX, float inY );
+
+        void scrollList( int inBy );
+
+        void removeRow( int inRow );
 
         void setErrorMessage( const char *inMessage );
         

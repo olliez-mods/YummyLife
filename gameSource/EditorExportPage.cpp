@@ -29,6 +29,7 @@
 extern Font *mainFont;
 extern Font *smallFont;
 extern Font *smallFontFixed;
+extern Font *mediumFont;
 
 
 
@@ -39,10 +40,54 @@ static ObjectPickable objectPickable;
 
 // the My Changes panel
 #define NUM_CHANGE_ROWS 12
-#define PANEL_LEFT 115
-#define PANEL_RIGHT 630
+#define PANEL_LEFT 145
+#define PANEL_RIGHT 635
+// between the export list and the changes or object search
+#define DIVIDER_X 126
 #define PANEL_TOP 188
 #define PANEL_ROW 25
+
+// the export list
+#define NUM_LIST_ROWS 11
+#define LIST_TOP 150
+#define LIST_ROW 30
+#define LIST_LEFT -290
+#define LIST_RIGHT 105
+#define BOX_HIGH 20
+#define NEW_WIDE 38
+#define REPLACE_WIDE 68
+#define ID_RIGHT -134
+#define NAME_LEFT -122
+#define NAME_WIDE 192
+#define REMOVE_WIDE 24
+#define LIST_PAGE_Y -190
+
+// what a clicked box does
+#define BOX_NEW 0
+#define BOX_REPLACE 1
+#define BOX_SELECT 2
+#define BOX_REMOVE 3
+#define BOX_PREV 4
+#define BOX_NEXT 5
+#define BOX_TICK 6
+
+static const FloatColor newColor = { 0.5, 1, 0.5, 1 };
+static const FloatColor replaceColor = { 1, 0.85, 0.3, 1 };
+static const FloatColor goneColor = { 1, 0.4, 0.4, 1 };
+static const FloatColor textColor = { 1, 1, 1, 1 };
+static const FloatColor selectedColor = { 1, 1, 0, 1 };
+
+// list rows alternate, the selected one is olive
+static const FloatColor rowFills[2] = { { 0.25, 0.25, 0.25, 1 },
+                                        { 0.35, 0.35, 0.35, 1 } };
+static const FloatColor rowHover = { 0.45, 0.45, 0.45, 1 };
+static const FloatColor selectedFill = { 0.35, 0.35, 0, 1 };
+static const FloatColor selectedHover = { 0.45, 0.45, 0.05, 1 };
+
+// fainter in the changes panel
+static const FloatColor faintFills[2] = { { 0.12, 0.12, 0.12, 1 },
+                                          { 0.17, 0.17, 0.17, 1 } };
+static const FloatColor faintHover = { 0.3, 0.3, 0.3, 1 };
 
 
 
@@ -57,16 +102,16 @@ static char unpickable( int inID ) {
 
 
 EditorExportPage::EditorExportPage()
-        : mObjectPicker( &objectPickable, +410, 90 ),
+        : mObjectPicker( &objectPickable, +470, 90 ),
           mObjectEditorButton( mainFont, 0, 285, "Objects" ),
           mBundleImportButton( mainFont, -165, 285, "Import" ),
           mSyncButton( mainFont, 150, 285, "Sync" ),
-          mChangesButton( mainFont, 450, 260, "My Changes" ),
-          mRefreshButton( smallFont, 580, -146, "Refresh" ),
-          mAllButton( smallFont, 170, -146, "Tick All" ),
-          mNoneButton( smallFont, 290, -146, "Untick All" ),
-          mPrevButton( smallFont, 410, -146, "Prev" ),
-          mNextButton( smallFont, 490, -146, "Next" ),
+          mChangesButton( mediumFont, 465, 258, "Switch To My Changes" ),
+          mRefreshButton( smallFont, 590, -146, "Refresh" ),
+          mAllButton( smallFont, 192, -146, "Tick All" ),
+          mNoneButton( smallFont, 308, -146, "Untick All" ),
+          mPrevButton( smallFont, 418, -146, "Prev" ),
+          mNextButton( smallFont, 492, -146, "Next" ),
           mExportButton( mainFont, 210, -205, "Export" ),
           mClearButton( mainFont, -450, -260, "Clear" ),
           mCopyIDListButton( smallFont, -300, -230, "Copy ID List" ),
@@ -187,32 +232,110 @@ int EditorExportPage::getNumRows() {
 
 
 void EditorExportPage::scrollToSelection() {
-    mListScroll = 0;
-
-    if( mSelectionIndex > 7 && getNumRows() > 12 ) {
-        mListScroll = mSelectionIndex - 7;
+    if( mSelectionIndex < mListScroll ) {
+        mListScroll = mSelectionIndex;
         }
+    if( mSelectionIndex >= mListScroll + NUM_LIST_ROWS ) {
+        mListScroll = mSelectionIndex - NUM_LIST_ROWS + 1;
+        }
+    scrollList( 0 );
+    }
+
+
+
+void EditorExportPage::scrollList( int inBy ) {
+    mListScroll += inBy;
+
+    if( mListScroll > getNumRows() - NUM_LIST_ROWS ) {
+        mListScroll = getNumRows() - NUM_LIST_ROWS;
+        }
+    if( mListScroll < 0 ) {
+        mListScroll = 0;
+        }
+    mHoverIndex = -1;
     }
 
 
 
 int EditorExportPage::getRowAt( float inX, float inY ) {
-    // the faded ends of a long list don't count
-    if( inX < -200 || inX > 100 || inY < -200 || inY > 195 ) {
+    if( inX < LIST_LEFT || inX > LIST_RIGHT ) {
         return -1;
         }
-    // first row is centered on 150, rows are 30 high
-    float below = 165 + mListScroll * 30 - inY;
+    double below = LIST_TOP + LIST_ROW / 2.0 - inY;
 
-    if( below < 0 ) {
+    if( below < 0 || below >= NUM_LIST_ROWS * LIST_ROW ) {
         return -1;
         }
-    int row = (int)( below / 30 );
+    int row = mListScroll + (int)( below / LIST_ROW );
 
-    if( row >= getNumRows() ) {
-        return -1;
+    return row < getNumRows() ? row : -1;
+    }
+
+
+
+void EditorExportPage::removeRow( int inRow ) {
+    SimpleVector<int> *currentList = getCurrentExportList();
+
+    if( inRow < 0 || inRow >= getNumRows() ) {
+        return;
         }
-    return row;
+    if( inRow < currentList->size() ) {
+        removeExportObject( currentList->getElementDirect( inRow ) );
+        }
+    else {
+        changesRemoveLoose( inRow - currentList->size() );
+        }
+    changesRefreshState();
+
+    // the selection stays on the same line where it can
+    if( mSelectionIndex > inRow ||
+        ( mSelectionIndex > 0 && mSelectionIndex >= getNumRows() ) ) {
+        mSelectionIndex--;
+        }
+    mHoverIndex = -1;
+    scrollList( 0 );
+
+    mObjectPicker.redoSearch( false );
+
+    updateVisible();
+    }
+
+
+
+void EditorExportPage::boxClicked( int inAction, int inArg ) {
+    clearErrorMessage();
+
+    if( inAction == BOX_NEW || inAction == BOX_REPLACE ) {
+        if( inArg < getCurrentExportList()->size() ) {
+            setExportObjectReplace(
+                getCurrentExportList()->getElementDirect( inArg ),
+                inAction == BOX_REPLACE );
+            changesRefreshState();
+            mSelectionIndex = inArg;
+            }
+        }
+    else if( inAction == BOX_SELECT ) {
+        mSelectionIndex = inArg;
+        }
+    else if( inAction == BOX_REMOVE ) {
+        removeRow( inArg );
+        }
+    else if( inAction == BOX_PREV || inAction == BOX_NEXT ) {
+        scrollList( inAction == BOX_NEXT ? NUM_LIST_ROWS : -NUM_LIST_ROWS );
+        mSelectionIndex = mListScroll;
+        }
+    else if( inAction == BOX_TICK ) {
+        if( inArg < getNumChanges() ) {
+            std::string note;
+            changesToggle( inArg, &note );
+            selectionChanged();
+
+            if( note.size() > 0 ) {
+                setErrorMessage( note.c_str() );
+                mMessageGood = true;
+                }
+            }
+        }
     }
 
 
@@ -428,8 +551,8 @@ void EditorExportPage::updateVisible() {
     mPrevButton.setVisible( numChanges > NUM_CHANGE_ROWS );
     mNextButton.setVisible( numChanges > NUM_CHANGE_ROWS );
     mObjectPicker.setVisible( ! mShowChanges );
-    mChangesButton.setLabelText( mShowChanges ? "Pick Objects"
-                                              : "My Changes" );
+    mChangesButton.setLabelText( mShowChanges ? "Switch To Pick Objects"
+                                              : "Switch To My Changes" );
 
     if( isClipboardSupported() ) {
         mPasteIDListButton.setVisible( true );
@@ -438,172 +561,6 @@ void EditorExportPage::updateVisible() {
 
 
 
-static void drawObjectList( SimpleVector<int> *inList,
-                            int inSelectionIndex, int inScroll ) {
-
-    int numObjects = inList->size();
-    int num = numObjects + changesGetNumLoose();
-
-    FloatColor boxColor = { 0.25f, 0.25f, 0.25f, 1.0f };
-    
-    FloatColor altBoxColor = { 0.35f, 0.35f, 0.35f, 1.0f };
-    
-    FloatColor selBoxColor = { 0.35f, 0.35f, 0.0f, 1.0f };
-
-    doublePair pos;
-    
-    pos.x = -50;
-    pos.y = 150;
-        
-    double spacing = 30;
-
-    pos.y += inScroll * spacing;
-        
-
-    for( int i=0; i<num; i++ ) {
-            
-        int objID = i < numObjects ? inList->getElementDirect( i ) : 0;
-
-        if( inSelectionIndex == i ) {
-            setDrawColor( selBoxColor );
-            }
-        else {
-
-            setDrawColor( boxColor );
-            }
-
-        float fade = 1;
-            
-        if( num > 12 && pos.y < -130 ) {
-            fade = 1 - ( -130 - pos.y ) / 95;
-                
-            if( fade < 0 ) {
-                fade = 0;
-                }
-            }
-
-        if( pos.y > 130 ) {
-            fade = 1 - ( pos.y - 130 ) / 95;
-                
-            if( fade < 0 ) {
-                fade = 0;
-                }
-            }
-            
-            
-        setDrawFade( fade );
-        drawRect( pos, 150, spacing / 2  );
-
-
-            
-        FloatColor tempColor = boxColor;
-        boxColor = altBoxColor;
-            
-        altBoxColor = tempColor;
-            
-
-        if( inSelectionIndex == i ) {
-            setDrawColor( 1, 1, 0, 1 );
-            }
-        else {
-            setDrawColor( 1, 1, 1, 1 );
-            }
-            
-        doublePair textPos = pos;
-        textPos.x -= 140;
-
-        setDrawFade( fade );
-
-        if( i >= numObjects ) {
-            // a single transition or category
-            const DataChange *c = changesGetLoose( i - numObjects );
-
-            std::string label = c->label;
-            std::string cut = label;
-
-            while( label.size() > 0 &&
-                   smallFont->measureString( cut.c_str() ) > 200 ) {
-                label.erase( label.size() - 1 );
-                cut = label + "..";
-                }
-            smallFont->drawString( cut.c_str(), textPos, alignLeft );
-
-            doublePair kindPos = textPos;
-            kindPos.x -= 17;
-            smallFont->drawString(
-                c->kind == CHANGE_TRANSITION ? "trans" : "cat",
-                kindPos, alignRight );
-
-            setDrawColor( 0.55, 0.75, 1, 1 );
-            setDrawFade( fade );
-
-            doublePair endPos = pos;
-            endPos.x += 145;
-            smallFont->drawString( c->status == DIFF_REMOVED ?
-                                   "REMOVE" : "EDIT", endPos, alignRight );
-            pos.y -= spacing;
-            continue;
-            }
-
-        char *name = stringDuplicate( getObject( objID )->description );
-
-        // leaves room for the mode on the right
-        int length = strlen( name );
-
-        while( length > 2 && smallFont->measureString( name ) > 215 ) {
-            length--;
-            name[ length ] = '\0';
-            name[ length - 1 ] = '.';
-            name[ length - 2 ] = '.';
-            }
-        smallFont->drawString( name, textPos, alignLeft );
-        delete [] name;
-
-        char replaceMode = isExportObjectReplace( objID );
-
-        if( replaceMode ) {
-            setDrawColor( 1, 0.85, 0.3, 1 );
-            }
-        else {
-            setDrawColor( 0.5, 1, 0.5, 1 );
-            }
-        setDrawFade( fade );
-
-        doublePair tagPos = pos;
-        tagPos.x += 145;
-
-        smallFont->drawString( replaceMode ? "REPLACE" : "NEW",
-                               tagPos, alignRight );
-
-        // back to the row color for the ID
-        if( inSelectionIndex == i ) {
-            setDrawColor( 1, 1, 0, 1 );
-            }
-        else {
-            setDrawColor( 1, 1, 1, 1 );
-            }
-        setDrawFade( fade );
-        
-
-        doublePair idPos = textPos;
-        
-        idPos.x -= 17;
-        
-        char *idString = autoSprintf( "%d", objID );
-        
-        smallFontFixed->drawString( idString, idPos, alignRight );
-        
-        delete [] idString;
-        
-        
-        pos.y -= spacing;
-        }
-    }
-
-
-   
-
-     
 // cut off with .. if wider than inWidth
 static void drawCut( const std::string &inText, doublePair inPos,
                      double inWidth ) {
@@ -657,7 +614,7 @@ static void drawChangePreview( int inIndex ) {
 
     // covers the selected row's preview
     setDrawColor( 0.75, 0.75, 0.75, 1 );
-    drawRect( center, 160, 200 );
+    drawRect( center, 150, 200 );
 
     setDrawColor( 1, 1, 1, 1 );
 
@@ -718,55 +675,51 @@ void EditorExportPage::drawChangesPanel() {
 
         doublePair pos = { middle, (double)( PANEL_TOP - i * PANEL_ROW ) };
 
-        if( index == mChangeHover ) {
-            setDrawColor( 0.35, 0.35, 0, 1 );
-            }
-        else if( index % 2 ) {
-            setDrawColor( 0.35, 0.35, 0.35, 1 );
-            }
-        else {
-            setDrawColor( 0.25, 0.25, 0.25, 1 );
-            }
-        drawRect( pos, half, PANEL_ROW / 2.0 );
-
-        doublePair textPos = { PANEL_LEFT + 8, pos.y };
-
-        if( c.carried ) {
-            doublePair box = { textPos.x + 6, pos.y };
-            setDrawColor( 0.8, 0.8, 0.8, 1 );
-            drawRect( box, 8, 8 );
-            setDrawColor( 0.1, 0.1, 0.1, 1 );
-            drawRect( box, 6, 6 );
-
-            if( state == LINE_IN ) {
-                setDrawColor( 1, 0.85, 0.3, 1 );
-                drawRect( box, 4, 4 );
-                }
-            else if( state == LINE_NEEDED ) {
-                setDrawColor( 0.55, 0.75, 1, 1 );
-                drawRect( box, 4, 1.5 );
-                }
-            }
-        textPos.x += 22;
-
         const char *status = "EDIT";
-        setDrawColor( 1, 0.85, 0.3, 1 );
+        FloatColor color = replaceColor;
 
         if( c.status == DIFF_ADDED ) {
             status = "NEW";
-            setDrawColor( 0.5, 1, 0.5, 1 );
+            color = newColor;
             }
         else if( c.status == DIFF_REMOVED ) {
             status = "GONE";
-            setDrawColor( 1, 0.4, 0.4, 1 );
+            color = goneColor;
             }
-        smallFont->drawString( status, textPos, alignLeft );
+
+        if( c.carried ) {
+            const char *hint = state == LINE_IN ?
+                "Click to take it out of the export" :
+                ( state == LINE_NEEDED ?
+                  "Comes along because something in the export uses it" :
+                  "Click to put it in the export" );
+
+            // the whole line ticks it
+            mBoxes.drawRow( PANEL_LEFT - 4, pos.y,
+                            PANEL_RIGHT - PANEL_LEFT + 4, PANEL_ROW,
+                            faintFills[ index % 2 ], faintHover,
+                            BOX_TICK, index, hint );
+
+            mBoxes.drawTick( PANEL_LEFT, pos.y, 78, BOX_HIGH, status,
+                             state == LINE_IN ? 1 :
+                             ( state == LINE_NEEDED ? 2 : 0 ),
+                             color, BOX_TICK, index, hint );
+            }
+        else {
+            setDrawColor( faintFills[ index % 2 ] );
+            drawRect( pos, half + 2, PANEL_ROW / 2.0 );
+
+            setDrawColor( color );
+            doublePair statusPos = { PANEL_LEFT + 21, pos.y };
+            smallFont->drawString( status, statusPos, alignLeft );
+            }
+
+        doublePair textPos = { PANEL_LEFT + 86, pos.y };
 
         setDrawColor( 0.7, 0.7, 0.7, 1 );
-        textPos.x += 52;
         smallFont->drawString( kinds[ c.kind ], textPos, alignLeft );
 
-        textPos.x += 52;
+        textPos.x += 46;
 
         const char *note = ! c.carried ? "not exported" :
             ( state == LINE_NEEDED ? "needed" : NULL );
@@ -805,11 +758,130 @@ void EditorExportPage::drawChangesPanel() {
 
 
 
+void EditorExportPage::drawExportList() {
+    SimpleVector<int> *list = getCurrentExportList();
+
+    int numObjects = list->size();
+    int num = getNumRows();
+
+    for( int r=0; r<NUM_LIST_ROWS && mListScroll + r < num; r++ ) {
+        int i = mListScroll + r;
+        double y = LIST_TOP - r * LIST_ROW;
+
+        std::string name;
+        char *idText;
+
+        char selected = ( i == mSelectionIndex );
+        FloatColor rowText = selected ? selectedColor : textColor;
+        FloatColor idColor = rowText;
+
+        mBoxes.drawRow( LIST_LEFT - 6, y, LIST_RIGHT - LIST_LEFT + 10,
+                        LIST_ROW,
+                        selected ? selectedFill : rowFills[ i % 2 ],
+                        selected ? selectedHover : rowHover,
+                        BOX_SELECT, i, NULL );
+
+        if( i < numObjects ) {
+            int id = list->getElementDirect( i );
+            name = getObject( id )->description;
+            idText = autoSprintf( "%d", id );
+
+            char replace = isExportObjectReplace( id );
+
+            char *newHint = autoSprintf( "Importers add %d as a new object",
+                                         id );
+            char *replaceHint = autoSprintf( "Importers overwrite their %d",
+                                             id );
+
+            mBoxes.draw( LIST_LEFT, y, NEW_WIDE, BOX_HIGH, "NEW",
+                         replace ? BOX_PLAIN : BOX_CHOSEN,
+                         replace ? textColor : newColor,
+                         BOX_NEW, i, newHint );
+            mBoxes.draw( LIST_LEFT + NEW_WIDE + 1, y, REPLACE_WIDE, BOX_HIGH,
+                         "REPLACE", replace ? BOX_CHOSEN : BOX_PLAIN,
+                         replace ? replaceColor : textColor,
+                         BOX_REPLACE, i, replaceHint );
+            delete [] newHint;
+            delete [] replaceHint;
+            }
+        else {
+            // a single transition or category
+            const DataChange *c = changesGetLoose( i - numObjects );
+
+            name = c->label;
+            idText = stringDuplicate(
+                c->kind == CHANGE_TRANSITION ? "trans" : "cat" );
+            idColor.r = idColor.g = idColor.b = 0.8;
+
+            if( c->status == DIFF_REMOVED ) {
+                setDrawColor( goneColor );
+                }
+            else {
+                setDrawColor( replaceColor );
+                }
+            doublePair statusPos = { LIST_LEFT + 6, y };
+            smallFont->drawString( c->status == DIFF_REMOVED ?
+                                   "REMOVE" : "EDIT", statusPos, alignLeft );
+            }
+
+        setDrawColor( idColor );
+        doublePair idPos = { ID_RIGHT, y };
+        ( i < numObjects ? smallFontFixed : smallFont )->
+            drawString( idText, idPos, alignRight );
+        delete [] idText;
+
+        std::string cut = name;
+
+        while( name.size() > 0 &&
+               smallFont->measureString( cut.c_str() ) > NAME_WIDE ) {
+            name.erase( name.size() - 1 );
+            cut = name + "..";
+            }
+        setDrawColor( rowText );
+        doublePair namePos = { NAME_LEFT, y };
+        smallFont->drawString( cut.c_str(), namePos, alignLeft );
+
+        mBoxes.draw( LIST_RIGHT - REMOVE_WIDE, y, REMOVE_WIDE, BOX_HIGH, "X",
+                     BOX_PLAIN, goneColor, BOX_REMOVE, i,
+                     "Take it out of the export  (or Backspace)" );
+        }
+
+    if( num > NUM_LIST_ROWS ) {
+        int last = mListScroll + NUM_LIST_ROWS;
+
+        if( last > num ) {
+            last = num;
+            }
+        mBoxes.draw( LIST_LEFT, LIST_PAGE_Y, 56, BOX_HIGH, "Prev",
+                     mListScroll > 0 ? BOX_PLAIN : BOX_UNUSABLE, textColor,
+                     BOX_PREV, 0, "Show the lines above" );
+        mBoxes.draw( LIST_LEFT + 62, LIST_PAGE_Y, 56, BOX_HIGH, "Next",
+                     last < num ? BOX_PLAIN : BOX_UNUSABLE, textColor,
+                     BOX_NEXT, 0, "Show the lines below" );
+
+        char *count = autoSprintf( "%d - %d of %d", mListScroll + 1, last,
+                                   num );
+        setDrawColor( 1, 0.85, 0.3, 1 );
+        doublePair countPos = { LIST_LEFT + 132, LIST_PAGE_Y };
+        smallFont->drawString( count, countPos, alignLeft );
+        delete [] count;
+        }
+    setDrawColor( 1, 1, 1, 1 );
+    }
+
+
+
 void EditorExportPage::draw( doublePair inViewCenter,
                              double inViewSize ) {
 
     SimpleVector<int> *currentList = getCurrentExportList();
-    
+
+    mBoxes.start( true );
+
+    setDrawColor( 0.3, 0.3, 0.3, 1 );
+    drawRect( DIVIDER_X - 1, -165, DIVIDER_X + 1, 225 );
+    setDrawColor( 1, 1, 1, 1 );
+
     if( getNumRows() > 0 ) {
 
         if( mSelectionIndex >= getNumRows() ) {
@@ -861,19 +933,11 @@ void EditorExportPage::draw( doublePair inViewCenter,
             drawKeyLegend( &mKeyLegend, legendPos );
             }
         
-        drawObjectList( getCurrentExportList(), mSelectionIndex, mListScroll );
+        drawExportList();
 
-        setDrawColor( 0.7, 0.7, 0.7, 1 );
-        doublePair hintPos = { -50, 185 };
-
-        if( mListScroll == 0 ) {
-            smallFont->drawString( "Click a line: NEW / REPLACE", hintPos,
-                                   alignCenter );
-            }
-    
         if( ! mShowChanges ) {
             // between the export list and the object picker
-            doublePair hashPos = { 120, -50 };
+            doublePair hashPos = { PANEL_LEFT + 5, -50 };
         
             SimpleVector<int> *exportList = getCurrentExportList();
             int numReplace = 0;
@@ -924,7 +988,7 @@ void EditorExportPage::draw( doublePair inViewCenter,
 
             if( refObjects->size() > 0 ) {
                 // their own section, these aren't being edited
-                doublePair refPos = { 115, 205 };
+                doublePair refPos = { PANEL_LEFT, 205 };
 
                 setDrawColor( 0.7, 0.7, 0.7, 1 );
 
@@ -976,7 +1040,13 @@ void EditorExportPage::draw( doublePair inViewCenter,
         drawChangesPanel();
         }
 
-    if( mCurrentErrorMessage != NULL ) {
+    if( mBoxes.getHint() != NULL ) {
+        doublePair hintPos = { 0, -343 };
+        setDrawColor( 1, 0.9, 0.6, 1 );
+        smallFont->drawString( mBoxes.getHint(), hintPos, alignCenter );
+        setDrawColor( 1, 1, 1, 1 );
+        }
+    else if( mCurrentErrorMessage != NULL ) {
         doublePair messagePos = { 0, -343 };
         if( mMessageGood ) {
             setDrawColor( 0.5, 1, 0.5, 1 );
@@ -1106,6 +1176,7 @@ void EditorExportPage::selectionChanged() {
 
 
 void EditorExportPage::pointerMove( float inX, float inY ) {
+    mBoxes.pointerAt( inX, inY );
     mHoverIndex = getRowAt( inX, inY );
     mChangeHover = getChangeRowAt( inX, inY );
     }
@@ -1119,51 +1190,24 @@ void EditorExportPage::pointerDown( float inX, float inY ) {
 
 
 void EditorExportPage::pointerDrag( float inX, float inY ) {
-    //doublePair pos = {inX, inY};
+    pointerMove( inX, inY );
     }
 
 
 
 void EditorExportPage::pointerUp( float inX, float inY ) {
-    
-    if( inX > -200 && inX < 100 &&
+
+    if( inX > LIST_LEFT && inX < LIST_RIGHT &&
         inY > -225 && inY < 225 ) {
         // click on list, make keyboard active on list again
-        
+
         TextField::unfocusAll();
         }
 
-    int change = getChangeRowAt( inX, inY );
+    int action, arg;
 
-    if( change != -1 ) {
-        std::string note;
-
-        if( changesGet()[ change ].carried ) {
-            changesToggle( change, &note );
-            }
-        else {
-            note = "A bundle can't hold that one.";
-            }
-        clearErrorMessage();
-        selectionChanged();
-
-        if( note.size() > 0 ) {
-            setErrorMessage( note.c_str() );
-            mMessageGood = changesGet()[ change ].carried;
-            }
-        return;
-        }
-
-    int row = getRowAt( inX, inY );
-
-    if( row != -1 ) {
-        if( row < getCurrentExportList()->size() ) {
-            int id = getCurrentExportList()->getElementDirect( row );
-
-            setExportObjectReplace( id, ! isExportObjectReplace( id ) );
-            changesRefreshState();
-            }
-        mSelectionIndex = row;
+    if( mBoxes.click( inX, inY, &action, &arg ) ) {
+        boxClicked( action, arg );
         }
     }
 
@@ -1176,38 +1220,8 @@ void EditorExportPage::keyDown( unsigned char inASCII ) {
     
     if( inASCII == 8 ) {
         // backspace
-        
-        SimpleVector<int> *currentList = getCurrentExportList();
-
-        if( getNumRows() > 0 ) {
-            // delete line from export
-
-            char lastElement = false;
-
-            if( mSelectionIndex == getNumRows() - 1 ) {
-                lastElement = true;
-                }
-
-            if( mSelectionIndex < currentList->size() ) {
-                removeExportObject(
-                    currentList->getElementDirect( mSelectionIndex ) );
-                }
-            else {
-                changesRemoveLoose( mSelectionIndex - currentList->size() );
-                }
-            changesRefreshState();
-            
-            if( mSelectionIndex > 0 && lastElement ) {
-                mSelectionIndex--;
-                }
-            mHoverIndex = -1;
-            scrollToSelection();
-            
-            mObjectPicker.redoSearch( false );
-            
-            updateVisible();
-            }
-        }    
+        removeRow( mSelectionIndex );
+        }
     }
 
 

@@ -45,14 +45,41 @@ extern Font *smallFont;
 #define DETAIL_LEFT -216
 #define DETAIL_RIGHT 625
 
-#define OBJECT_ROW_HIGH 16
+#define OBJECT_ROW_HIGH 20
+#define BOX_HIGH 18
+#define PAGE_BUTTON_Y -182
+#define HINT_Y -208
 #define MAX_OBJECT_ROWS 12
 #define OBJECT_ROWS_BOTTOM -170
 
 // columns of an object row, from DETAIL_LEFT
-#define COMPARE_COLUMN 370
-#define NOTE_COLUMN 540
-#define PICK_WIDE 120
+#define ADD_WIDE 36
+#define REPLACE_WIDE 68
+#define SKIP_WIDE 52
+#define ID_COLUMN 166
+#define NAME_COLUMN 210
+#define COMPARE_COLUMN 450
+#define NOTE_COLUMN 612
+#define PICK_WIDE 90
+
+// what a clicked box does
+#define BOX_FILE 0
+#define BOX_ACTION 1
+#define BOX_PICK 2
+#define BOX_UNDO_PICK 3
+#define BOX_SUGGESTION 4
+#define BOX_TRANS 5
+#define BOX_PREV 6
+#define BOX_NEXT 7
+
+static const FloatColor addColor = { 0.5, 1, 0.5, 1 };
+static const FloatColor replaceColor = { 1, 0.85, 0.3, 1 };
+static const FloatColor dangerColor = { 1, 0.4, 0.4, 1 };
+static const FloatColor skipColor = { 0.65, 0.65, 0.65, 1 };
+static const FloatColor useColor = { 0.55, 0.75, 1, 1 };
+static const FloatColor callColor = { 1, 0.7, 0.2, 1 };
+static const FloatColor textColor = { 1, 1, 1, 1 };
+static const FloatColor listColor = { 0.8, 0.8, 0.8, 1 };
 
 
 static ObjectPickable targetPickable;
@@ -90,8 +117,6 @@ EditorBundleImportPage::EditorBundleImportPage()
           mObjectRowTop( 0 ),
           mObjectRowCount( 0 ),
           mObjectPageSize( 1 ),
-          mMoreAboveY( -10000 ),
-          mMoreBelowY( -10000 ),
           mModeReplace( false ),
           mImporting( false ),
           mProgress( 0 ),
@@ -437,50 +462,6 @@ static double drawWrapped( const char *inText, double inX, double inY,
 
 
 
-static void drawTransRow( ImportTransRow *inRow, double inY ) {
-    const char *label = "SKIP";
-
-    setDrawColor( 0.6, 0.6, 0.6, 1 );
-
-    if( inRow->kind == IMPORT_TRANS_IDENTICAL ) {
-        label = "SAME";
-        }
-    else if( inRow->kind == IMPORT_TRANS_UNRESOLVED ) {
-        label = "NO OBJ";
-        setDrawColor( 1, 0.4, 0.4, 1 );
-        }
-    else if( inRow->kind == IMPORT_TRANS_REMOVE ) {
-        label = "KEEP";
-
-        if( inRow->enabled ) {
-            label = "REMOVE";
-            setDrawColor( 1, 0.4, 0.4, 1 );
-            }
-        }
-    else if( inRow->enabled ) {
-        if( inRow->kind == IMPORT_TRANS_DIFFERS ) {
-            label = "REPLACE";
-            setDrawColor( 1, 0.85, 0.3, 1 );
-            }
-        else {
-            label = "ADD";
-            setDrawColor( 0.5, 1, 0.5, 1 );
-            }
-        }
-
-    drawSmall( label, DETAIL_LEFT, inY );
-
-    if( inRow->kind == IMPORT_TRANS_REMOVE && inRow->outsideBundle ) {
-        // may be someone else's work
-        setDrawColor( 1, 0.85, 0.3, 1 );
-        }
-    else {
-        setDrawColor( 1, 1, 1, 1 );
-        }
-    drawSmall( inRow->text, DETAIL_LEFT + 80, inY );
-
-    setDrawColor( 1, 1, 1, 1 );
-    }
 
 
 
@@ -624,34 +605,326 @@ static char canPickTarget( ImportFileInfo *inInfo, int inObject ) {
 
 
 
-char EditorBundleImportPage::clickedTarget( ImportFileInfo *inInfo,
-                                            int inObject, float inX ) {
-    if( ! canPickTarget( inInfo, inObject ) ) {
-        return false;
-        }
-    int target = inInfo->mTargetIDs.getElementDirect( inObject );
+static std::string describeMine( int inID ) {
+    ObjectRecord *o = getObject( inID, true );
 
-    if( inX >= DETAIL_RIGHT - PICK_WIDE ) {
-        if( target > 0 ) {
-            importClearTarget( mSelected, inObject );
-            setMessage( NULL );
-            importUpdateTransRows( mSelected );
-            updateVisible();
+    char *text = autoSprintf( "%d, %s", inID,
+                              o != NULL ? o->description : "?" );
+    char *fit = fitText( text, 48 );
+    std::string result = fit;
+    delete [] fit;
+    delete [] text;
+    return result;
+    }
+
+
+
+void EditorBundleImportPage::boxClicked( int inAction, int inArg ) {
+    ImportFileInfo *info = importGetFileInfo( mSelected );
+
+    if( inAction == BOX_FILE ) {
+        if( inArg < importGetNumFiles() ) {
+            select( inArg );
+            }
+        return;
+        }
+    if( info == NULL || ! info->mScanned ) {
+        return;
+        }
+
+    if( inAction == BOX_ACTION ) {
+        // object index and IMPORT_ACTION_* packed together
+        *( info->mObjectActions.getElement( inArg / 3 ) ) = inArg % 3;
+        setMessage( NULL );
+        importUpdateTransRows( mSelected );
+        updateVisible();
+        }
+    else if( inAction == BOX_PICK ) {
+        startPicking( inArg );
+        }
+    else if( inAction == BOX_UNDO_PICK ) {
+        importClearTarget( mSelected, inArg );
+        setMessage( NULL );
+        importUpdateTransRows( mSelected );
+        updateVisible();
+        }
+    else if( inAction == BOX_SUGGESTION ) {
+        applyTarget( inArg, info->mSuggestedIDs.getElementDirect( inArg ) );
+        }
+    else if( inAction == BOX_TRANS ) {
+        importToggleTransRow( mSelected, inArg );
+        updateVisible();
+        }
+    else if( inAction == BOX_PREV ) {
+        scrollObjects( -1 );
+        }
+    else if( inAction == BOX_NEXT ) {
+        scrollObjects( 1 );
+        }
+    }
+
+
+
+void EditorBundleImportPage::drawObjectRow( ImportFileInfo *inInfo,
+                                            int inObject, double inY ) {
+    int o = inObject;
+
+    int action = inInfo->mObjectActions.getElementDirect( o );
+    int state = inInfo->mObjectStates.getElementDirect( o );
+    int id = inInfo->mObjectIDs.getElementDirect( o );
+    int target = inInfo->mTargetIDs.getElementDirect( o );
+    int suggested = inInfo->mSuggestedIDs.getElementDirect( o );
+    const char *name = inInfo->mObjectNames.getElementDirect( o );
+    const char *local = inInfo->mLocalNames.getElementDirect( o );
+
+    char needed = ( inInfo->mObjectFlags.getElementDirect( o ) ==
+                    IMPORT_FLAG_REF );
+    char haveMine = ( local[0] != '\0' || target > 0 );
+    int mine = target > 0 ? target : id;
+
+    ObjectRecord *mineRecord = haveMine ? getObject( mine, true ) : NULL;
+
+    // overwriting something with a different name
+    char danger = mineRecord != NULL ?
+        strcmp( mineRecord->description, name ) != 0 :
+        state == IMPORT_STATE_DIFFERENT;
+
+    // whether leaving it out still gives recipes something to use
+    char standIn = ( target > 0 || state == IMPORT_STATE_IDENTICAL ||
+                     state == IMPORT_STATE_SAME_NAME );
+
+    const char *skipLabel = "SKIP";
+    FloatColor skipFill = skipColor;
+    std::string skipHint = "Leave this object out";
+
+    if( needed ) {
+        skipLabel = target > 0 ? "USE" :
+            getNeededActionName( IMPORT_ACTION_SKIP, state );
+        skipFill = standIn ? useColor : dangerColor;
+        skipHint = standIn ?
+            "Recipes use your " + describeMine( mine ) + ", as it is" :
+            std::string( "Leave it out, recipes that need it are dropped" );
+        }
+
+    std::string replaceHint = haveMine ?
+        "Overwrite your " + describeMine( mine ) :
+        std::string( "Nothing of yours at this ID, see Pick Mine" );
+
+    const char *labels[3] = { "ADD", "REPLACE", skipLabel };
+    int actions[3] = { IMPORT_ACTION_ADD, IMPORT_ACTION_REPLACE,
+                       IMPORT_ACTION_SKIP };
+    FloatColor fills[3] = { addColor, danger ? dangerColor : replaceColor,
+                            skipFill };
+    double widths[3] = { ADD_WIDE, REPLACE_WIDE, SKIP_WIDE };
+    std::string hints[3] = { "Add it as a new object, under the next free ID",
+                             replaceHint, skipHint };
+    double left = DETAIL_LEFT;
+
+    for( int i=0; i<3; i++ ) {
+        int style = BOX_PLAIN;
+
+        if( actions[i] == action ) {
+            style = BOX_CHOSEN;
+            }
+        else if( actions[i] == IMPORT_ACTION_REPLACE && ! haveMine ) {
+            style = BOX_UNUSABLE;
+            }
+        mBoxes.draw( left, inY, widths[i], BOX_HIGH, labels[i], style,
+                     style == BOX_CHOSEN ? fills[i] : textColor,
+                     BOX_ACTION, o * 3 + actions[i], hints[i].c_str() );
+        left += widths[i] + 1;
+        }
+
+    // what the exporter asked for, and what the importer picked
+    int defaultAction = inInfo->mObjectDefaultActions.getElementDirect( o );
+    int exportFlag = inInfo->mObjectFlags.getElementDirect( o );
+
+    int exportAction = -1;
+
+    if( exportFlag == IMPORT_FLAG_NEW ) {
+        exportAction = IMPORT_ACTION_ADD;
+        }
+    else if( exportFlag == IMPORT_FLAG_REPLACE ) {
+        exportAction = IMPORT_ACTION_REPLACE;
+        }
+
+    char edited = ( defaultAction != action );
+    char overridden = ( exportAction != -1 && exportAction != defaultAction );
+
+    if( edited ) {
+        setDrawColor( 0.4, 0.8, 1, 1 );
+        drawSmall( "*", DETAIL_LEFT - 12, inY );
+        }
+
+    if( edited || overridden ) {
+        char *noteText;
+
+        if( overridden ) {
+            noteText = autoSprintf( "exp %s  imp %s",
+                                    getShortActionName( exportAction ),
+                                    getShortActionName( defaultAction ) );
+            }
+        else if( needed ) {
+            noteText = autoSprintf(
+                "was %s", getNeededActionName( defaultAction, state ) );
+            }
+        else if( exportAction != -1 ) {
+            noteText = autoSprintf( "exp %s",
+                                    getShortActionName( defaultAction ) );
             }
         else {
-            startPicking( inObject );
+            // old bundle, it has no mode
+            noteText = autoSprintf( "was %s",
+                                    getShortActionName( defaultAction ) );
             }
-        return true;
-        }
-    int suggested = inInfo->mSuggestedIDs.getElementDirect( inObject );
 
-    if( target == 0 && suggested > 0 &&
-        inX >= DETAIL_LEFT + COMPARE_COLUMN &&
-        inX < DETAIL_LEFT + NOTE_COLUMN ) {
-        applyTarget( inObject, suggested );
-        return true;
+        if( edited ) {
+            setDrawColor( 0.4, 0.8, 1, 1 );
+            }
+        else {
+            setDrawColor( 1, 0.7, 0.4, 1 );
+            }
+        drawSmall( noteText, DETAIL_LEFT + NOTE_COLUMN, inY );
+        delete [] noteText;
         }
-    return false;
+
+    setDrawColor( 1, 1, 1, 1 );
+
+    char *text = autoSprintf( "%d", id );
+    drawSmall( text, DETAIL_LEFT + ID_COLUMN, inY );
+    delete [] text;
+
+    text = fitText( name, 28 );
+    drawSmall( text, DETAIL_LEFT + NAME_COLUMN, inY );
+    delete [] text;
+
+    if( canPickTarget( inInfo, o ) ) {
+        double pickLeft = DETAIL_RIGHT - PICK_WIDE;
+
+        if( target > 0 ) {
+            mBoxes.draw( pickLeft, inY, PICK_WIDE, BOX_HIGH, "Undo Pick",
+                         BOX_PLAIN, textColor, BOX_UNDO_PICK, o,
+                         "Forget the pick" );
+            }
+        else {
+            mBoxes.draw( pickLeft, inY, PICK_WIDE, BOX_HIGH, "Pick Mine",
+                         BOX_PLAIN, textColor, BOX_PICK, o,
+                         needed ? "Choose one of yours for recipes to use" :
+                                  "Choose which of yours this replaces" );
+            }
+        }
+
+    // how it compares to ours
+    if( target > 0 ) {
+        char *fitMine = fitText(
+            mineRecord != NULL ? mineRecord->description : "?", 10 );
+
+        if( action == IMPORT_ACTION_ADD ) {
+            setDrawColor( 0.6, 0.6, 0.6, 1 );
+            text = stringDuplicate( "adds a copy" );
+            }
+        else {
+            setDrawColor( 0.55, 0.75, 1, 1 );
+            text = autoSprintf( "my %d %s", target, fitMine );
+            }
+        drawSmall( text, DETAIL_LEFT + COMPARE_COLUMN, inY );
+        delete [] text;
+        delete [] fitMine;
+        }
+    else if( suggested > 0 ) {
+        // stands out, a missed one makes a duplicate
+        text = autoSprintf( "Use my %d?", suggested );
+        std::string hint = std::string( needed ? "Recipes use your " :
+                                                 "Overwrite your " ) +
+            describeMine( suggested ) + "  (same name)";
+
+        mBoxes.draw( DETAIL_LEFT + COMPARE_COLUMN, inY,
+                     NOTE_COLUMN - COMPARE_COLUMN - 10, BOX_HIGH, text,
+                     BOX_CALL, callColor, BOX_SUGGESTION, o, hint.c_str() );
+        delete [] text;
+        }
+    else if( state == IMPORT_STATE_IDENTICAL ) {
+        setDrawColor( 0.6, 0.6, 0.6, 1 );
+        drawSmall( "identical locally", DETAIL_LEFT + COMPARE_COLUMN, inY );
+        }
+    else if( state == IMPORT_STATE_SAME_NAME ) {
+        setDrawColor( 1, 0.85, 0.3, 1 );
+        drawSmall( inInfo->mAnimsDiffer.getElementDirect( o ) ?
+                   "animations differ" : "differs from local",
+                   DETAIL_LEFT + COMPARE_COLUMN, inY );
+        }
+    else if( state == IMPORT_STATE_DIFFERENT ) {
+        setDrawColor( 1, 0.4, 0.4, 1 );
+        char *fitLocal = fitText( local, 11 );
+        text = autoSprintf( "CONFLICT %s", fitLocal );
+        drawSmall( text, DETAIL_LEFT + COMPARE_COLUMN, inY );
+        delete [] text;
+        delete [] fitLocal;
+        }
+    setDrawColor( 1, 1, 1, 1 );
+    }
+
+
+
+void EditorBundleImportPage::drawTransRow( ImportFileInfo *inInfo,
+                                           int inRow, double inY ) {
+    ImportTransRow *row = inInfo->mTransRows.getElement( inRow );
+
+    const char *label = "SKIP";
+    FloatColor color = skipColor;
+    const char *hint = row->enabled ? "Click to leave this one out" :
+                                      "Click to include this one";
+    // the rest have nothing to switch
+    char usable = ( row->kind != IMPORT_TRANS_IDENTICAL &&
+                    row->kind != IMPORT_TRANS_UNRESOLVED );
+
+    if( row->kind == IMPORT_TRANS_IDENTICAL ) {
+        label = "SAME";
+        }
+    else if( row->kind == IMPORT_TRANS_UNRESOLVED ) {
+        label = "NO OBJ";
+        color = dangerColor;
+        }
+    else if( row->kind == IMPORT_TRANS_REMOVE ) {
+        label = "KEEP";
+        hint = row->enabled ? "Click to keep yours" : "Click to remove yours";
+
+        if( row->enabled ) {
+            label = "REMOVE";
+            color = dangerColor;
+            }
+        }
+    else if( row->enabled ) {
+        if( row->kind == IMPORT_TRANS_DIFFERS ) {
+            label = "REPLACE";
+            color = replaceColor;
+            hint = "Click to keep yours instead";
+            }
+        else {
+            label = "ADD";
+            color = addColor;
+            }
+        }
+
+    if( usable ) {
+        mBoxes.drawTick( DETAIL_LEFT, inY, 94, BOX_HIGH, label, row->enabled,
+                         color, BOX_TRANS, inRow, hint );
+        }
+    else {
+        setDrawColor( color );
+        drawSmall( label, DETAIL_LEFT + 21, inY );
+        }
+
+    if( row->kind == IMPORT_TRANS_REMOVE && row->outsideBundle ) {
+        // may be someone else's work
+        setDrawColor( 1, 0.85, 0.3, 1 );
+        }
+    else {
+        setDrawColor( 1, 1, 1, 1 );
+        }
+    drawSmall( row->text, DETAIL_LEFT + 106, inY );
+
+    setDrawColor( 1, 1, 1, 1 );
     }
 
 
@@ -900,81 +1173,23 @@ void EditorBundleImportPage::pointerDown( float inX, float inY ) {
     if( mImporting || mPickObject != -1 ) {
         return;
         }
+    int action, arg;
 
-    if( inX >= LIST_LEFT && inX <= LIST_RIGHT ) {
-        int row = (int)floor( ( ROW_TOP + ROW_HIGH / 2 - inY ) / ROW_HIGH );
-
-        if( row >= 0 && row < NUM_ROWS ) {
-            int index = mScroll + row;
-
-            if( index < importGetNumFiles() ) {
-                select( index );
-                }
-            }
-        }
-    else if( inX >= DETAIL_LEFT + 330 && inX <= DETAIL_RIGHT &&
-             mMoreAboveY > -9999 && fabs( inY - mMoreAboveY ) < 9 ) {
-        scrollObjects( -1 );
-        }
-    else if( inX >= DETAIL_LEFT && inX <= DETAIL_RIGHT &&
-             mMoreBelowY > -9999 && fabs( inY - mMoreBelowY ) < 9 ) {
-        scrollObjects( 1 );
-        }
-    else if( inX >= DETAIL_LEFT && inX <= DETAIL_RIGHT &&
-             mObjectRowCount > 0 ) {
-
-        ImportFileInfo *info = importGetFileInfo( mSelected );
-
-        if( info == NULL || ! info->mScanned ) {
-            return;
-            }
-
-        int row = (int)floor( ( mObjectRowTop + OBJECT_ROW_HIGH / 2 - inY ) /
-                              OBJECT_ROW_HIGH );
-
-        int o = mObjectScroll + row;
-
-        if( row >= 0 && row < mObjectRowCount &&
-            o < getListSize( info ) ) {
-
-            if( mShowTrans ) {
-                importToggleTransRow( mSelected, o );
-                updateVisible();
-                return;
-                }
-
-            o = getRowObject( info, o );
-
-            if( o == -1 ) {
-                return;
-                }
-
-            if( clickedTarget( info, o, inX ) ) {
-                return;
-                }
-
-            // add -> replace -> skip
-            int action = info->mObjectActions.getElementDirect( o );
-            int next = ( action + 1 ) % 3;
-
-            char haveLocal =
-                ( info->mLocalNames.getElementDirect( o )[0] != '\0' ||
-                  info->mTargetIDs.getElementDirect( o ) > 0 );
-
-            if( next == IMPORT_ACTION_REPLACE && ! haveLocal ) {
-                next = IMPORT_ACTION_SKIP;
-                }
-            *( info->mObjectActions.getElement( o ) ) = next;
-            
-            importUpdateTransRows( mSelected );
-            updateVisible();
-            }
+    if( mBoxes.click( inX, inY, &action, &arg ) ) {
+        boxClicked( action, arg );
         }
     }
 
 
 
+void EditorBundleImportPage::pointerDrag( float inX, float inY ) {
+    pointerMove( inX, inY );
+    }
+
+
+
 void EditorBundleImportPage::pointerMove( float inX, float inY ) {
+    mBoxes.pointerAt( inX, inY );
     mHoverSlot = -1;
 
     if( mShowTrans && inX >= LIST_LEFT && inX <= LIST_RIGHT ) {
@@ -1604,6 +1819,8 @@ static void drawSmall( const char *inText, double inX, double inY ) {
 
 void EditorBundleImportPage::draw( doublePair inViewCenter,
                                    double inViewSize ) {
+    mBoxes.start( ! mImporting && mPickObject == -1 );
+
 
     int numFiles = importGetNumFiles();
 
@@ -1623,27 +1840,22 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
 
         double y = ROW_TOP - r * ROW_HIGH;
 
-        if( i == mSelected ) {
-            setDrawColor( 1, 1, 1, 0.25 );
-            drawRect( LIST_LEFT, y - ROW_HIGH / 2,
-                      LIST_RIGHT, y + ROW_HIGH / 2 );
-            }
-
-        if( info->mScanned ) {
-            setDrawColor( 1, 1, 1, 1 );
-            }
-        else {
-            setDrawColor( 1, 0.4, 0.4, 1 );
-            }
-
         const char *name = info->mFileName;
 
         if( info->mTitle != NULL && info->mTitle[0] != '\0' ) {
             name = info->mTitle;
             }
 
+        FloatColor color = info->mScanned ? textColor : dangerColor;
+
+        if( i == mSelected ) {
+            color = info->mScanned ? listColor : dangerColor;
+            }
+
         char *fitName = fitText( name, 36 );
-        drawSmall( fitName, LIST_LEFT + 6, y );
+        mBoxes.draw( LIST_LEFT, y, LIST_RIGHT - LIST_LEFT, ROW_HIGH - 2,
+                     fitName, i == mSelected ? BOX_CHOSEN : BOX_PLAIN, color,
+                     BOX_FILE, i, info->mFileName, true );
         delete [] fitName;
         }
 
@@ -1681,8 +1893,6 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
         }
 
     mObjectRowCount = 0;
-    mMoreAboveY = -10000;
-    mMoreBelowY = -10000;
 
     if( mSelected >= 0 ) {
         info = importGetFileInfo( mSelected );
@@ -1792,13 +2002,12 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                     }
                 if( numCategoryRows > 0 ) {
                     line = autoSprintf(
-                        "Category changes: %d, transitions: %d   "
-                        "(click to toggle)",
+                        "Category changes: %d, transitions: %d",
                         numCategoryRows,
                         info->mTransRows.size() - numCategoryRows );
                     }
                 else {
-                    line = autoSprintf( "Transitions: %d   (click to toggle)",
+                    line = autoSprintf( "Transitions: %d",
                                         info->mTransRows.size() );
                     }
                 }
@@ -1810,21 +2019,18 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                 }
             else {
                 line = autoSprintf(
-                    "Objects: %d   (click to change, * = edited)",
+                    "Objects: %d   (* = edited)",
                     info->mObjectIDs.size() );
                 }
             drawSmall( line, DETAIL_LEFT, y );
             delete [] line;
 
-            double headerY = y;
-
-            y -= 20;
+            y -= 22;
 
             mObjectRowTop = y;
 
-            // one line is kept free for the "more below" note
             mObjectRowCount = (int)( ( y - OBJECT_ROWS_BOTTOM ) /
-                                     OBJECT_ROW_HIGH ) - 1;
+                                     OBJECT_ROW_HIGH );
 
             if( mObjectRowCount > MAX_OBJECT_ROWS ) {
                 mObjectRowCount = MAX_OBJECT_ROWS;
@@ -1843,31 +2049,25 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                 mObjectScroll = 0;
                 }
 
-            setDrawColor( 1, 0.85, 0.3, 1 );
+            if( numObjects > mObjectPageSize ) {
+                int last = mObjectScroll + mObjectPageSize;
 
-            if( mObjectScroll > 0 ) {
-                line = autoSprintf( "+ %d more above  (PageUp or Left)",
-                                    mObjectScroll );
-                drawSmall( line, DETAIL_LEFT + 330, headerY );
+                mBoxes.draw( DETAIL_LEFT, PAGE_BUTTON_Y, 60, BOX_HIGH + 2,
+                             "Prev",
+                             mObjectScroll > 0 ? BOX_PLAIN : BOX_UNUSABLE,
+                             textColor, BOX_PREV, 0, "PageUp or Left" );
+                mBoxes.draw( DETAIL_LEFT + 66, PAGE_BUTTON_Y, 60,
+                             BOX_HIGH + 2, "Next",
+                             last < numObjects ? BOX_PLAIN : BOX_UNUSABLE,
+                             textColor, BOX_NEXT, 0, "PageDown or Right" );
+
+                line = autoSprintf( "%d - %d of %d", mObjectScroll + 1,
+                                    last, numObjects );
+                setDrawColor( 1, 0.85, 0.3, 1 );
+                drawSmall( line, DETAIL_LEFT + 138, PAGE_BUTTON_Y );
                 delete [] line;
-
-                mMoreAboveY = headerY;
+                setDrawColor( 1, 1, 1, 1 );
                 }
-
-            int numBelow = numObjects - ( mObjectScroll + mObjectRowCount );
-
-            if( numBelow > 0 ) {
-                double belowY = mObjectRowTop - mObjectRowCount * OBJECT_ROW_HIGH;
-
-                line = autoSprintf(
-                    "+ %d more below  (PageDown, Right, or click here)",
-                    numBelow );
-                drawSmall( line, DETAIL_LEFT, belowY );
-                delete [] line;
-
-                mMoreBelowY = belowY;
-                }
-            setDrawColor( 1, 1, 1, 1 );
 
             for( int r=0; r<mObjectRowCount; r++ ) {
                 int o = mObjectScroll + r;
@@ -1876,10 +2076,10 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                     mObjectRowCount = r;
                     break;
                     }
+                double rowY = mObjectRowTop - r * OBJECT_ROW_HIGH;
 
                 if( mShowTrans ) {
-                    drawTransRow( info->mTransRows.getElement( o ),
-                                  mObjectRowTop - r * OBJECT_ROW_HIGH );
+                    drawTransRow( info, o, rowY );
                     continue;
                     }
 
@@ -1888,196 +2088,11 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
                 if( o == -1 ) {
                     setDrawColor( 0.55, 0.75, 1, 1 );
                     drawSmall( "Needed by transitions or categories, not exported:",
-                               DETAIL_LEFT,
-                               mObjectRowTop - r * OBJECT_ROW_HIGH );
+                               DETAIL_LEFT, rowY );
                     setDrawColor( 1, 1, 1, 1 );
                     continue;
                     }
-
-                int action = info->mObjectActions.getElementDirect( o );
-                const char *name = info->mObjectNames.getElementDirect( o );
-                const char *local = info->mLocalNames.getElementDirect( o );
-                int state = info->mObjectStates.getElementDirect( o );
-
-                const char *actionLabel = "ADD";
-
-                if( action == IMPORT_ACTION_REPLACE ) {
-                    int picked = info->mTargetIDs.getElementDirect( o );
-                    ObjectRecord *mine =
-                        picked > 0 ? getObject( picked, true ) : NULL;
-
-                    if( mine != NULL ?
-                        strcmp( mine->description, name ) != 0 :
-                        state == IMPORT_STATE_DIFFERENT ) {
-                        // overwrites an object with a different name
-                        setDrawColor( 1, 0.4, 0.4, 1 );
-                        }
-                    else {
-                        setDrawColor( 1, 0.85, 0.3, 1 );
-                        }
-                    actionLabel = "REPLACE";
-                    }
-                else if( action == IMPORT_ACTION_SKIP ) {
-                    setDrawColor( 0.6, 0.6, 0.6, 1 );
-                    actionLabel = "SKIP";
-                    }
-                else {
-                    setDrawColor( 0.5, 1, 0.5, 1 );
-                    }
-
-                double rowY = mObjectRowTop - r * OBJECT_ROW_HIGH;
-
-                char needed = ( info->mObjectFlags.getElementDirect( o ) ==
-                                IMPORT_FLAG_REF );
-                if( needed ) {
-                    actionLabel = getNeededActionName( action, state );
-
-                    if( action == IMPORT_ACTION_SKIP &&
-                        info->mTargetIDs.getElementDirect( o ) > 0 ) {
-                        actionLabel = "USE";
-                        setDrawColor( 0.55, 0.75, 1, 1 );
-                        }
-                    else if( action == IMPORT_ACTION_SKIP &&
-                        state != IMPORT_STATE_IDENTICAL &&
-                        state != IMPORT_STATE_SAME_NAME ) {
-                        // the transitions have nothing to use
-                        setDrawColor( 1, 0.4, 0.4, 1 );
-                        }
-                    else if( action == IMPORT_ACTION_SKIP ) {
-                        setDrawColor( 0.55, 0.75, 1, 1 );
-                        }
-                    }
-
-                drawSmall( actionLabel, DETAIL_LEFT, rowY );
-
-                // what the exporter asked for, and what the importer picked
-                int defaultAction =
-                    info->mObjectDefaultActions.getElementDirect( o );
-                int exportFlag = info->mObjectFlags.getElementDirect( o );
-
-                int exportAction = -1;
-
-                if( exportFlag == IMPORT_FLAG_NEW ) {
-                    exportAction = IMPORT_ACTION_ADD;
-                    }
-                else if( exportFlag == IMPORT_FLAG_REPLACE ) {
-                    exportAction = IMPORT_ACTION_REPLACE;
-                    }
-
-                char edited = ( defaultAction != action );
-                char overridden = ( exportAction != -1 &&
-                                    exportAction != defaultAction );
-
-                if( edited ) {
-                    setDrawColor( 0.4, 0.8, 1, 1 );
-                    drawSmall( "*", DETAIL_LEFT - 12, rowY );
-                    }
-
-                if( edited || overridden ) {
-                    char *noteText;
-
-                    if( overridden ) {
-                        noteText = autoSprintf(
-                            "exp %s  imp %s",
-                            getShortActionName( exportAction ),
-                            getShortActionName( defaultAction ) );
-                        }
-                    else if( needed ) {
-                        noteText = autoSprintf(
-                            "was %s",
-                            getNeededActionName( defaultAction, state ) );
-                        }
-                    else if( exportAction != -1 ) {
-                        noteText = autoSprintf(
-                            "exp %s", getShortActionName( defaultAction ) );
-                        }
-                    else {
-                        // old bundle, it has no mode
-                        noteText = autoSprintf(
-                            "was %s",
-                            getShortActionName( defaultAction ) );
-                        }
-
-                    if( edited ) {
-                        setDrawColor( 0.4, 0.8, 1, 1 );
-                        }
-                    else {
-                        setDrawColor( 1, 0.7, 0.4, 1 );
-                        }
-                    drawSmall( noteText, DETAIL_LEFT + NOTE_COLUMN, rowY );
-                    delete [] noteText;
-                    }
-
-                setDrawColor( 1, 1, 1, 1 );
-
-                char *text = autoSprintf( "%d",
-                                          info->mObjectIDs.
-                                          getElementDirect( o ) );
-                drawSmall( text, DETAIL_LEFT + 80, rowY );
-                delete [] text;
-
-                text = fitText( name, 28 );
-                drawSmall( text, DETAIL_LEFT + 130, rowY );
-                delete [] text;
-
-                int target = info->mTargetIDs.getElementDirect( o );
-                int suggested = info->mSuggestedIDs.getElementDirect( o );
-
-                if( canPickTarget( info, o ) ) {
-                    setDrawColor( 0.55, 0.75, 1, 1 );
-                    doublePair pickPos = { DETAIL_RIGHT, rowY };
-                    smallFont->drawString(
-                        target > 0 ? "Undo Pick" :
-                        ( needed ? "Use Which?" : "Replace Which?" ),
-                        pickPos, alignRight );
-                    }
-
-                // how it compares to the live object with the same ID
-                if( target > 0 ) {
-                    ObjectRecord *mine = getObject( target, true );
-                    char *fitMine = fitText(
-                        mine != NULL ? mine->description : "?", 10 );
-                    if( action == IMPORT_ACTION_ADD ) {
-                        setDrawColor( 0.6, 0.6, 0.6, 1 );
-                        text = stringDuplicate( "adds a copy" );
-                        }
-                    else {
-                        setDrawColor( 0.55, 0.75, 1, 1 );
-                        text = autoSprintf( "my %d %s", target, fitMine );
-                        }
-                    drawSmall( text, DETAIL_LEFT + COMPARE_COLUMN, rowY );
-                    delete [] text;
-                    delete [] fitMine;
-                    }
-                else if( suggested > 0 ) {
-                    // stands out, a missed one makes a duplicate
-                    setDrawColor( 1, 0.7, 0.2, 1 );
-                    drawRect( DETAIL_LEFT + COMPARE_COLUMN - 4, rowY - 7,
-                              DETAIL_LEFT + NOTE_COLUMN - 8, rowY + 7 );
-                    setDrawColor( 0, 0, 0, 1 );
-                    text = autoSprintf( "use my %d?", suggested );
-                    drawSmall( text, DETAIL_LEFT + COMPARE_COLUMN, rowY );
-                    delete [] text;
-                    }
-                else if( state == IMPORT_STATE_IDENTICAL ) {
-                    setDrawColor( 0.6, 0.6, 0.6, 1 );
-                    drawSmall( "identical locally", DETAIL_LEFT + COMPARE_COLUMN, rowY );
-                    }
-                else if( state == IMPORT_STATE_SAME_NAME ) {
-                    setDrawColor( 1, 0.85, 0.3, 1 );
-                    drawSmall( info->mAnimsDiffer.getElementDirect( o ) ?
-                               "animations differ" : "differs from local",
-                               DETAIL_LEFT + COMPARE_COLUMN, rowY );
-                    }
-                else if( state == IMPORT_STATE_DIFFERENT ) {
-                    setDrawColor( 1, 0.4, 0.4, 1 );
-                    char *fitLocal = fitText( local, 14 );
-                    text = autoSprintf( "CONFLICT %s", fitLocal );
-                    drawSmall( text, DETAIL_LEFT + COMPARE_COLUMN, rowY );
-                    delete [] text;
-                    delete [] fitLocal;
-                    }
-                setDrawColor( 1, 1, 1, 1 );
+                drawObjectRow( info, o, rowY );
                 }
             }
         }
@@ -2092,6 +2107,11 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
         drawSmall( fitName, LIST_LEFT + 6, 197 );
         delete [] fitName;
         }
+    else if( mBoxes.getHint() != NULL ) {
+        setDrawColor( 1, 0.9, 0.6, 1 );
+        drawSmall( mBoxes.getHint(), DETAIL_LEFT, HINT_Y );
+        setDrawColor( 1, 1, 1, 1 );
+        }
     else if( info != NULL && info->mScanned && ! mImporting && ! mShowTrans ) {
         int unused = 0;
 
@@ -2105,8 +2125,8 @@ void EditorBundleImportPage::draw( doublePair inViewCenter,
             setDrawColor( 1, 0.7, 0.2, 1 );
             char *warning = autoSprintf(
                 "Same name as one of yours, under another ID: %d  "
-                "(click \"use my\" to pick it)", unused );
-            drawSmall( warning, DETAIL_LEFT, -205 );
+                "(see the orange buttons)", unused );
+            drawSmall( warning, DETAIL_LEFT, HINT_Y );
             delete [] warning;
             setDrawColor( 1, 1, 1, 1 );
             }

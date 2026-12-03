@@ -245,6 +245,7 @@ char gamePlayingBack = false;
 Font *mainFont;
 Font *smallFont;
 Font *smallFontFixed;
+Font *mediumFont;
 
 Font *mainFontFixed;
 Font *numbersFontFixed;
@@ -445,6 +446,9 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
     smallFont->setMinimumPositionPrecision( 1 );
     smallFontFixed->setMinimumPositionPrecision( 1 );
 
+    mediumFont = new Font( getFontTGAFileName(), 5, 12, false, 12 );
+    mediumFont->setMinimumPositionPrecision( 1 );
+
     mainFontFixed = new Font( getFontTGAFileName(), 6, 16, true, 16 );
     numbersFontFixed = new Font( getFontTGAFileName(), 6, 16, true, 16, 16 );
     
@@ -547,6 +551,7 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
 void freeFrameDrawer() {
     delete smallFont;
     delete smallFontFixed;
+    delete mediumFont;
     delete mainFontFixed;
     delete numbersFontFixed;
     

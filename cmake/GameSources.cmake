@@ -155,6 +155,7 @@ set(EDITOR_SOURCE_FILES
     gameSource/exporter.cpp
     gameSource/EditorExportPage.cpp
     gameSource/EditorSyncPage.cpp
+    gameSource/clickBoxes.cpp
     gameSource/dataSync.cpp
     gameSource/dataChanges.cpp
     gameSource/downloadProcess.cpp
