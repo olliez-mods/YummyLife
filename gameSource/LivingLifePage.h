@@ -29,6 +29,10 @@
 
 #define NUM_HUNGER_BOX_SPRITES 20
 
+// YummyLife:  written before relaunching for a server data reload, read on
+// the next start to rejoin the same life
+#define REJOIN_AFTER_RELOAD_FILE "rejoinAfterReload.txt"
+
 #define NUM_TEMP_ARROWS 6
 #define NUM_HUNGER_DASHES 6
 
