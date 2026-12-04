@@ -221,6 +221,52 @@ void addTrans( int inActor, int inTarget,
 
 
 
+// YummyLife:  the category and pattern expansion that initTransBankFinish
+// does when inAutoGenerateCategoryTransitions is set, worked out without
+// changing the bank.  The game adds the steps; the editor shows them.
+
+#define CATGEN_ADDED 0
+// overwrote a transition that was already there
+#define CATGEN_REPLACED 1
+// not made, a transition already exists for this pair
+#define CATGEN_BLOCKED 2
+
+typedef struct CategoryGenStep {
+        // what was added, or for CATGEN_BLOCKED what would have been
+        // comment and authorTag are NULL
+        TransRecord trans;
+
+        // the transition it came from, comment and authorTag NULL
+        TransRecord source;
+
+        // step that made source, -1 if it was authored
+        int sourceStep;
+
+        // category whose parent was swapped for memberID
+        // (for patterns, the actor's or else the target's pattern)
+        int categoryID;
+        int memberID;
+
+        // -1 for plain category steps
+        int patternIndex;
+
+        int outcome;
+
+        // CATGEN_REPLACED and CATGEN_BLOCKED:  step that made the
+        // transition in the way, -1 if it was authored
+        int otherStep;
+
+        // CATGEN_BLOCKED:  pair of the transition in the way
+        int otherActor;
+        int otherTarget;
+    } CategoryGenStep;
+
+
+// plain category steps come first, then pattern steps
+void simulateCategoryTransitions( SimpleVector<CategoryGenStep> *outSteps );
+
+
+
 void deleteTransFromBank( int inActor, int inTarget,
                           char inLastUseActor,
                           char inLastUseTarget,

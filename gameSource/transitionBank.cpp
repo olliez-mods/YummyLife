@@ -403,6 +403,478 @@ static void regenUsesAndProducesMaps() {
 
 
 
+// a transition seen during simulateCategoryTransitions:  either a bank
+// record or one of the simulated ones
+typedef struct SimTransHandle {
+        TransRecord *bank;
+        int sim;
+    } SimTransHandle;
+
+
+typedef struct CategoryGenSim {
+        // added or overwritten transitions, comment and authorTag NULL
+        SimpleVector<TransRecord> recs;
+        // step that last wrote each of recs
+        SimpleVector<int> recStep;
+
+        std::unordered_map<uint64_t, int> index;
+        // bank records overwritten in place, and the recs entry now
+        // holding their values
+        std::unordered_map<TransRecord*, int> replacedBank;
+        // recs that are new, by object, in the order added
+        std::unordered_map<int, SimpleVector<int> > newUses;
+        // recs that are new, in the order added
+        SimpleVector<int> newOrder;
+    } CategoryGenSim;
+
+
+static SimTransHandle simBankHandle( CategoryGenSim *inSim,
+                                     TransRecord *inBank ) {
+    SimTransHandle h = { inBank, -1 };
+
+    if( inBank != NULL ) {
+        auto found = inSim->replacedBank.find( inBank );
+        if( found != inSim->replacedBank.end() ) {
+            h.bank = NULL;
+            h.sim = found->second;
+            }
+        }
+    return h;
+    }
+
+
+static char simIsNull( SimTransHandle inH ) {
+    return inH.bank == NULL && inH.sim == -1;
+    }
+
+
+static TransRecord simRead( CategoryGenSim *inSim, SimTransHandle inH ) {
+    if( inH.sim != -1 ) {
+        return inSim->recs.getElementDirect( inH.sim );
+        }
+    TransRecord t = *( inH.bank );
+    t.comment = NULL;
+    t.authorTag = NULL;
+    return t;
+    }
+
+
+static int simStepOf( CategoryGenSim *inSim, SimTransHandle inH ) {
+    if( inH.sim != -1 ) {
+        return inSim->recStep.getElementDirect( inH.sim );
+        }
+    return -1;
+    }
+
+
+static SimTransHandle simGetTrans( CategoryGenSim *inSim,
+                                   int inActor, int inTarget,
+                                   char inLastUseActor, char inLastUseTarget ) {
+    auto found = inSim->index.find( transKey( inActor, inTarget,
+                                              inLastUseActor,
+                                              inLastUseTarget ) );
+    if( found != inSim->index.end() ) {
+        SimTransHandle h = { NULL, found->second };
+        return h;
+        }
+    return simBankHandle( inSim, getTrans( inActor, inTarget,
+                                           inLastUseActor,
+                                           inLastUseTarget ) );
+    }
+
+
+// same order as getAllUses would give once the simulated adds were made
+static void simGetAllUses( CategoryGenSim *inSim, int inID,
+                           SimpleVector<SimTransHandle> *outList ) {
+    SimpleVector<TransRecord*> *bankUses = getAllUses( inID );
+
+    if( bankUses != NULL ) {
+        for( int i=0; i<bankUses->size(); i++ ) {
+            outList->push_back(
+                simBankHandle( inSim, bankUses->getElementDirect( i ) ) );
+            }
+        }
+
+    auto found = inSim->newUses.find( inID );
+    if( found != inSim->newUses.end() ) {
+        for( int i=0; i<found->second.size(); i++ ) {
+            SimTransHandle h = { NULL, found->second.getElementDirect( i ) };
+            outList->push_back( h );
+            }
+        }
+    }
+
+
+// does what addTrans would, sets outcome and otherStep in ioStep
+static void simAddTrans( CategoryGenSim *inSim, CategoryGenStep *ioStep,
+                         int inStepIndex ) {
+    TransRecord t = ioStep->trans;
+
+    uint64_t key = transKey( t.actor, t.target,
+                             t.lastUseActor, t.lastUseTarget );
+
+    auto found = inSim->index.find( key );
+
+    if( found != inSim->index.end() ) {
+        // addTrans updates in place, keeping the old contTransFlag
+        TransRecord *old = inSim->recs.getElement( found->second );
+        t.contTransFlag = old->contTransFlag;
+
+        ioStep->outcome = CATGEN_REPLACED;
+        ioStep->otherStep = inSim->recStep.getElementDirect( found->second );
+
+        *old = t;
+        *( inSim->recStep.getElement( found->second ) ) = inStepIndex;
+        return;
+        }
+
+    TransRecord *bank = getTrans( t.actor, t.target,
+                                  t.lastUseActor, t.lastUseTarget );
+
+    int newIndex = inSim->recs.size();
+
+    if( bank != NULL ) {
+        t.contTransFlag = bank->contTransFlag;
+
+        ioStep->outcome = CATGEN_REPLACED;
+        ioStep->otherStep = -1;
+
+        inSim->recs.push_back( t );
+        inSim->recStep.push_back( inStepIndex );
+        inSim->index[ key ] = newIndex;
+        inSim->replacedBank[ bank ] = newIndex;
+        return;
+        }
+
+    ioStep->outcome = CATGEN_ADDED;
+    ioStep->otherStep = -1;
+
+    inSim->recs.push_back( t );
+    inSim->recStep.push_back( inStepIndex );
+    inSim->index[ key ] = newIndex;
+    inSim->newOrder.push_back( newIndex );
+
+    if( t.actor > 0 ) {
+        inSim->newUses[ t.actor ].push_back( newIndex );
+        }
+    if( t.target >= 0 && t.target != t.actor ) {
+        inSim->newUses[ t.target ].push_back( newIndex );
+        }
+    }
+
+
+static CategoryGenStep makeGenStep( TransRecord *inSource, int inSourceStep,
+                                    int inActor, int inTarget,
+                                    int inNewActor, int inNewTarget ) {
+    CategoryGenStep s;
+
+    s.source = *inSource;
+    s.sourceStep = inSourceStep;
+
+    s.trans = *inSource;
+    s.trans.actor = inActor;
+    s.trans.target = inTarget;
+    s.trans.newActor = inNewActor;
+    s.trans.newTarget = inNewTarget;
+    s.trans.epochAutoDecay = 0;
+    if( s.trans.autoDecaySeconds < 0 ) {
+        s.trans.epochAutoDecay = - s.trans.autoDecaySeconds;
+        }
+
+    s.categoryID = 0;
+    s.memberID = 0;
+    s.patternIndex = -1;
+    s.outcome = CATGEN_ADDED;
+    s.otherStep = -1;
+    s.otherActor = 0;
+    s.otherTarget = 0;
+    return s;
+    }
+
+
+static void addGenStep( CategoryGenSim *inSim,
+                        SimpleVector<CategoryGenStep> *outSteps,
+                        CategoryGenStep inStep ) {
+    int stepIndex = outSteps->size();
+    simAddTrans( inSim, &inStep, stepIndex );
+    outSteps->push_back( inStep );
+    }
+
+
+static void addBlockedStep( CategoryGenSim *inSim,
+                            SimpleVector<CategoryGenStep> *outSteps,
+                            CategoryGenStep inStep,
+                            SimTransHandle inBlocker ) {
+    TransRecord other = simRead( inSim, inBlocker );
+
+    inStep.outcome = CATGEN_BLOCKED;
+    inStep.otherStep = simStepOf( inSim, inBlocker );
+    inStep.otherActor = other.actor;
+    inStep.otherTarget = other.target;
+    outSteps->push_back( inStep );
+    }
+
+
+
+void simulateCategoryTransitions( SimpleVector<CategoryGenStep> *outSteps ) {
+
+    CategoryGenSim sim;
+
+    int numObjects;
+
+    ObjectRecord **objects = getAllObjects( &numObjects );
+
+    for( int i=0; i<numObjects; i++ ) {
+        int oID = objects[i]->id;
+
+        int numCats = getNumCategoriesForObject( oID );
+
+        for( int c=0; c<numCats; c++ ) {
+
+            int parentID = getCategoryForObject( oID, c );
+
+            CategoryRecord *parentCat = getCategory( parentID );
+
+            if( parentCat->isPattern || parentCat->isProbabilitySet ) {
+                // patterns come later, prob sets get nothing
+                continue;
+                }
+
+            // copy, adds below grow the list
+            SimpleVector<SimTransHandle> parentTrans;
+            simGetAllUses( &sim, parentID, &parentTrans );
+
+            for( int t=0; t<parentTrans.size(); t++ ) {
+
+                SimTransHandle trH = parentTrans.getElementDirect( t );
+                TransRecord tr = simRead( &sim, trH );
+                int trStep = simStepOf( &sim, trH );
+
+                // earlier parents of this object, and the object's own
+                // transitions, win
+                if( tr.actor == parentID ) {
+                    SimTransHandle oTR = simGetTrans( &sim, oID, tr.target,
+                                                      tr.lastUseActor,
+                                                      tr.lastUseTarget );
+                    if( ! simIsNull( oTR ) ) {
+                        CategoryGenStep s =
+                            makeGenStep( &tr, trStep, oID, tr.target,
+                                         tr.newActor, tr.newTarget );
+                        s.categoryID = parentID;
+                        s.memberID = oID;
+                        addBlockedStep( &sim, outSteps, s, oTR );
+                        continue;
+                        }
+                    }
+                if( tr.target == parentID ) {
+                    SimTransHandle oTR = simGetTrans( &sim, tr.actor, oID,
+                                                      tr.lastUseActor,
+                                                      tr.lastUseTarget );
+                    if( ! simIsNull( oTR ) ) {
+                        CategoryGenStep s =
+                            makeGenStep( &tr, trStep, tr.actor, oID,
+                                         tr.newActor, tr.newTarget );
+                        s.categoryID = parentID;
+                        s.memberID = oID;
+                        addBlockedStep( &sim, outSteps, s, oTR );
+                        continue;
+                        }
+                    }
+
+                int actor = tr.actor;
+                int target = tr.target;
+                int newActor = tr.newActor;
+                int newTarget = tr.newTarget;
+
+                if( actor == parentID ) {
+                    actor = oID;
+                    if( newActor == parentID ) {
+                        newActor = oID;
+                        }
+                    else if( newTarget == parentID ) {
+                        // actor left on ground in place of target
+                        newTarget = oID;
+                        }
+
+                    CategoryGenStep s = makeGenStep( &tr, trStep,
+                                                     actor, target,
+                                                     newActor, newTarget );
+                    s.categoryID = parentID;
+                    s.memberID = oID;
+                    addGenStep( &sim, outSteps, s );
+                    }
+
+                actor = tr.actor;
+                target = tr.target;
+                newActor = tr.newActor;
+                newTarget = tr.newTarget;
+
+                if( target == parentID ) {
+                    target = oID;
+                    if( newTarget == parentID ) {
+                        newTarget = oID;
+                        }
+                    else if( newActor == parentID ) {
+                        // target ends up in hand
+                        newActor = oID;
+                        }
+
+                    CategoryGenStep s = makeGenStep( &tr, trStep,
+                                                     actor, target,
+                                                     newActor, newTarget );
+                    s.categoryID = parentID;
+                    s.memberID = oID;
+                    addGenStep( &sim, outSteps, s );
+                    }
+
+                actor = tr.actor;
+                target = tr.target;
+                newActor = tr.newActor;
+                newTarget = tr.newTarget;
+
+                if( actor == parentID && target == parentID ) {
+                    actor = oID;
+                    if( newActor == parentID ) {
+                        newActor = oID;
+                        }
+                    target = oID;
+                    if( newTarget == parentID ) {
+                        newTarget = oID;
+                        }
+
+                    // not checked first, so this one can overwrite
+                    CategoryGenStep s = makeGenStep( &tr, trStep,
+                                                     actor, target,
+                                                     newActor, newTarget );
+                    s.categoryID = parentID;
+                    s.memberID = oID;
+                    addGenStep( &sim, outSteps, s );
+                    }
+                }
+            }
+        }
+
+    delete [] objects;
+
+
+    // patterns, over the authored transitions and everything made above
+    int numBank = records.size();
+    int numRecords = numBank + sim.newOrder.size();
+
+    for( int i=0; i<numRecords; i++ ) {
+        SimTransHandle trH;
+
+        if( i < numBank ) {
+            trH = simBankHandle( &sim, records.getElementDirect( i ) );
+            }
+        else {
+            trH.bank = NULL;
+            trH.sim = sim.newOrder.getElementDirect( i - numBank );
+            }
+
+        TransRecord tr = simRead( &sim, trH );
+        int trStep = simStepOf( &sim, trH );
+
+        int transIDs[4] = { tr.actor, tr.target, tr.newActor, tr.newTarget };
+
+        CategoryRecord *transCats[4] = { NULL, NULL, NULL, NULL };
+
+        int patternSize = -1;
+        int numPatternsInTrans = 0;
+
+        for( int n=0; n<4; n++ ) {
+            if( transIDs[n] > 0 ) {
+                transCats[n] = getCategory( transIDs[n] );
+                if( transCats[n] != NULL ) {
+                    if( ! transCats[n]->isPattern ) {
+                        transCats[n] = NULL;
+                        }
+                    if( transCats[n] != NULL && patternSize != -1 &&
+                        transCats[n]->objectIDSet.size() != patternSize ) {
+                        // doesn't match the size already set
+                        transCats[n] = NULL;
+                        }
+                    else if( transCats[n] != NULL && patternSize == -1 ) {
+                        patternSize = transCats[n]->objectIDSet.size();
+                        }
+                    if( transCats[n] != NULL ) {
+                        numPatternsInTrans++;
+                        }
+                    }
+                }
+            }
+
+        // only when actor or target is a pattern
+        if( numPatternsInTrans == 0 ||
+            ( transCats[0] == NULL && transCats[1] == NULL ) ) {
+            continue;
+            }
+
+        CategoryRecord *mainCat = transCats[0];
+        if( mainCat == NULL ) {
+            mainCat = transCats[1];
+            }
+
+        for( int p=0; p<patternSize; p++ ) {
+            int newTransIDs[4] = { tr.actor, tr.target,
+                                   tr.newActor, tr.newTarget };
+
+            for( int n=0; n<4; n++ ) {
+                if( transCats[n] != NULL ) {
+                    newTransIDs[n] =
+                        transCats[n]->objectIDSet.getElementDirect( p );
+                    }
+                }
+
+            CategoryGenStep s = makeGenStep( &tr, trStep,
+                                             newTransIDs[0], newTransIDs[1],
+                                             newTransIDs[2], newTransIDs[3] );
+            s.categoryID = mainCat->parentID;
+            s.memberID = mainCat->objectIDSet.getElementDirect( p );
+            s.patternIndex = p;
+
+            // authored transitions win over the pattern
+            SimTransHandle existing = simGetTrans( &sim,
+                                                   newTransIDs[0],
+                                                   newTransIDs[1],
+                                                   tr.lastUseActor,
+                                                   tr.lastUseTarget );
+            if( simIsNull( existing ) ) {
+                addGenStep( &sim, outSteps, s );
+                }
+            else {
+                addBlockedStep( &sim, outSteps, s, existing );
+                }
+            }
+        }
+    }
+
+
+
+static void addGeneratedTrans( TransRecord *inT ) {
+    addTrans( inT->actor, inT->target, inT->newActor, inT->newTarget,
+              inT->lastUseActor,
+              inT->lastUseTarget,
+              inT->reverseUseActor,
+              inT->reverseUseTarget,
+              inT->noUseActor,
+              inT->noUseTarget,
+              inT->autoDecaySeconds,
+              inT->actorMinUseFraction,
+              inT->targetMinUseFraction,
+              inT->move,
+              inT->desiredMoveDist,
+              "",
+              inT->actorChangeChance,
+              inT->targetChangeChance,
+              inT->newActorNoChange,
+              inT->newTargetNoChange,
+              true,
+              inT->contTransFlag );
+    }
+
+
+
 void initTransBankFinish() {
 
 
@@ -432,328 +904,35 @@ void initTransBankFinish() {
     printf( "Loaded %d transitions from transitions folder\n", numRecords );
 
     if( autoGenerateCategoryTransitions ) {
-        int numObjects;
-        
-        ObjectRecord **objects = getAllObjects( &numObjects );
-        
-        for( int i=0; i<numObjects; i++ ) {
-            ObjectRecord *o = objects[i];
-            
-            int oID = o->id;
-            
-            int numCats = getNumCategoriesForObject( oID );
-            
-            for( int c=0; c<numCats; c++ ) {
-                
-                int parentID = getCategoryForObject( oID, c );
+        SimpleVector<CategoryGenStep> steps;
+        simulateCategoryTransitions( &steps );
 
-                CategoryRecord *parentCat = getCategory( parentID );
-                
-                if( parentCat->isPattern || parentCat->isProbabilitySet ) {
-                    // generate pattern transitions later
-                    // don't generate andy transitions for prob sets
-                    continue;
-                    }
-                
-                SimpleVector<TransRecord*> *parentTransOrig = 
-                    getAllUses( parentID );
-
-                if( parentTransOrig == NULL ) {
-                    continue;
-                    }
-                
-                // make copy of it
-                // we add transitions below, and it may cause 
-                // parentTrans to be reallocated internally
-                SimpleVector<TransRecord *> parentTrans;
-                
-                parentTrans.push_back_other( parentTransOrig );
-                
-                
-                int numParentTrans = parentTrans.size(); 
-                for( int t=0; t<numParentTrans; t++ ) {
-                    
-                    TransRecord *tr = parentTrans.getElementDirect( t );
-                    
-                    // override transitions might exist for object
-                    // concretely
-
-                    // OR they may have already been generated
-                    // (we go through listed parents for this object in order
-                    //  with earlier overriding later parents)
-
-                    if( tr->actor == parentID ) {
-                        // check if an override trans exists for the object
-                        // as actor
-                        
-                        TransRecord *oTR = getTrans( oID, tr->target, 
-                                                     tr->lastUseActor,
-                                                     tr->lastUseTarget );
-                        
-                        if( oTR != NULL ) {
-                            // skip this abstract trans
-                            continue;
-                            }
-                        }
-                    if( tr->target == parentID ) {
-                        // check if an override trans exists for the object
-                        // as target
-                        
-                        TransRecord *oTR = getTrans( tr->actor, oID,
-                                                     tr->lastUseActor,
-                                                     tr->lastUseTarget );
-                        
-                        if( oTR != NULL ) {
-                            // skip this abstract trans
-                            continue;
-                            }
-                        }
-                    
-                    // got here:  no override transition exists for this
-                    // object
-                    
-                    int actor = tr->actor;
-                    int target = tr->target;
-                    int newActor = tr->newActor;
-                    int newTarget = tr->newTarget;
-                    
-                    // plug object in to replace parent
-                    if( actor == parentID ) {
-                        actor = oID;
-                        if( newActor == parentID ) {
-                            newActor = oID;
-                            }
-                        else if( newTarget == parentID ) {
-                            // cross-case
-                            // actor left on ground in place of target
-                            newTarget = oID;
-                            }
-                        
-                        // don't write to disk
-                        addTrans( actor, target, newActor, newTarget,
-                                  tr->lastUseActor,
-                                  tr->lastUseTarget,
-                                  tr->reverseUseActor,
-                                  tr->reverseUseTarget,
-                                  tr->noUseActor,
-                                  tr->noUseTarget,
-                                  tr->autoDecaySeconds,
-                                  tr->actorMinUseFraction,
-                                  tr->targetMinUseFraction, 
-                                  tr->move,
-                                  tr->desiredMoveDist,
-                                  // blank comment
-                                  "",
-                                  tr->actorChangeChance,
-                                  tr->targetChangeChance,
-                                  tr->newActorNoChange,
-                                  tr->newTargetNoChange,
-                                  true,
-                                  tr->contTransFlag );
-                        }
-
-                    actor = tr->actor;
-                    target = tr->target;
-                    newActor = tr->newActor;
-                    newTarget = tr->newTarget;
-                    
-                    if( target == parentID ) {
-                        target = oID;
-                        if( newTarget == parentID ) {
-                            newTarget = oID;
-                            }
-                        else if( newActor == parentID ) {
-                            // cross-case
-                            // target ends up in hand
-                            newActor = oID;
-                            }
-                        
-                        // don't write to disk
-                        addTrans( actor, target, newActor, newTarget,
-                                  tr->lastUseActor,
-                                  tr->lastUseTarget,
-                                  tr->reverseUseActor,
-                                  tr->reverseUseTarget,
-                                  tr->noUseActor,
-                                  tr->noUseTarget,
-                                  tr->autoDecaySeconds,
-                                  tr->actorMinUseFraction,
-                                  tr->targetMinUseFraction, 
-                                  tr->move,
-                                  tr->desiredMoveDist,
-                                  // blank comment
-                                  "",
-                                  tr->actorChangeChance,
-                                  tr->targetChangeChance,
-                                  tr->newActorNoChange,
-                                  tr->newTargetNoChange,
-                                  true,
-                                  tr->contTransFlag );
-                        }
-
-                    actor = tr->actor;
-                    target = tr->target;
-                    newActor = tr->newActor;
-                    newTarget = tr->newTarget;
-                    
-                    if( actor == parentID && target == parentID ) {
-                        actor = oID;
-                        if( newActor == parentID ) {
-                            newActor = oID;
-                            }
-                        target = oID;
-                        if( newTarget == parentID ) {
-                            newTarget = oID;
-                            }
-                        
-                        // don't write to disk
-                        addTrans( actor, target, newActor, newTarget,
-                                  tr->lastUseActor,
-                                  tr->lastUseTarget,
-                                  tr->reverseUseActor,
-                                  tr->reverseUseTarget,
-                                  tr->noUseActor,
-                                  tr->noUseTarget,
-                                  tr->autoDecaySeconds,
-                                  tr->actorMinUseFraction,
-                                  tr->targetMinUseFraction, 
-                                  tr->move,
-                                  tr->desiredMoveDist,
-                                  // blank comment
-                                  "",
-                                  tr->actorChangeChance,
-                                  tr->targetChangeChance,
-                                  tr->newActorNoChange,
-                                  tr->newTargetNoChange,
-                                  true,
-                                  tr->contTransFlag );
-                        }
-                    }
+        int s = 0;
+        for( ; s<steps.size(); s++ ) {
+            CategoryGenStep *step = steps.getElement( s );
+            if( step->patternIndex != -1 ) {
+                break;
+                }
+            if( step->outcome != CATGEN_BLOCKED ) {
+                addGeneratedTrans( &( step->trans ) );
                 }
             }
-        
-        delete [] objects;
 
         printf( "Auto-generated %d transitions based on categories\n",
                 records.size() - numRecords );
-        
+
         numRecords = records.size();
 
-
-
-        for( int i=0; i<numRecords; i++ ) {
-            TransRecord *tr = records.getElementDirect( i );
-
-            int transIDs[4] = { tr->actor, tr->target, 
-                                tr->newActor, tr->newTarget };
-            
-            CategoryRecord *transCats[4] = { NULL, NULL, NULL, NULL };
-            
-            int patternSize = -1;
-            int numPatternsInTrans = 0;
-            
-            for( int n=0; n<4; n++ ) {
-                
-                if( transIDs[n] > 0 ) {
-                    transCats[n] = getCategory( transIDs[n] );
-                    if( transCats[n] != NULL ) {
-                        if( ! transCats[n]->isPattern ) {
-                            transCats[n] = NULL;
-                            }
-                        if( transCats[n] != NULL && patternSize != -1 &&
-                            transCats[n]->objectIDSet.size() != patternSize ) {
-                            // doesn't match what's already set
-                            transCats[n] = NULL;
-                            }
-                        else if( transCats[n] != NULL && patternSize == -1 ) {
-                            // set it
-                            patternSize = transCats[n]->objectIDSet.size();
-                            }
-                        if( transCats[n] != NULL ) {
-                            numPatternsInTrans++;
-                            }
-                        }
-                    }
-                }
-            
-            // pattern only applies if at least one of actor or target
-            // has pattern apply.
-            // (don't fill out pattern if only newActor or newTarget have
-            //  pattern apply, because this will just replace the master
-            //  transition with final element of the pattern list)
-            
-            // is there any reason to require numPatternsInTrans >=2 ?
-            // That is what the original code did, but I'm not sure.
-            // As long as actor or target are a pattern, I think we're
-            // okay applying one-pattern transitions.
-
-            // for example, if a pink rose bush turns into a non-pattern object
-            // (like a dead rose bush), then this SHOULD apply to all 
-            // rose bushes that are part of the pattern.
-
-            // Not requiring numPatternsInTrans >=2 also fixes the problem
-            // with decay-to-nothing for dead dogs and puppies
-            // (That German Shepherd transition only has one pattern object
-            //  in it, because "nothing" is not a pattern.)
-            
-            if( numPatternsInTrans > 0 && 
-                ( transCats[0] != NULL || transCats[1] != NULL ) ) {
-                
-                for( int p=0; p<patternSize; p++ ) {
-                    int newTransIDs[4] = { tr->actor, tr->target, 
-                                           tr->newActor, tr->newTarget };
-                    
-                    for( int n=0; n<4; n++ ) {
-                        if( transCats[n] != NULL ) {
-                            newTransIDs[n] = 
-                                transCats[n]->objectIDSet.getElementDirect( p );
-                            }
-                        }
-
-                    // don't replace explicitly-authored trans with an auto-
-                    // generated one based on a pattern
-                    // the authored trans trumps the pattern
-                    TransRecord *existingTrans = getTrans( newTransIDs[0],
-                                                           newTransIDs[1],
-                                                           tr->lastUseActor,
-                                                           tr->lastUseTarget );
-                    if( existingTrans == NULL ) {    
-                        // no authored trans exists
-
-                        addTrans( newTransIDs[0],
-                                  newTransIDs[1],
-                                  newTransIDs[2],
-                                  newTransIDs[3],
-                                  tr->lastUseActor,
-                                  tr->lastUseTarget,
-                                  tr->reverseUseActor,
-                                  tr->reverseUseTarget,
-                                  tr->noUseActor,
-                                  tr->noUseTarget,
-                                  tr->autoDecaySeconds,
-                                  tr->actorMinUseFraction,
-                                  tr->targetMinUseFraction, 
-                                  tr->move,
-                                  tr->desiredMoveDist,
-                                  // blank comment
-                                  "",
-                                  tr->actorChangeChance,
-                                  tr->targetChangeChance,
-                                  tr->newActorNoChange,
-                                  tr->newTargetNoChange,
-                                  true,
-                                  tr->contTransFlag );
-                        }
-                    
-                    }
+        for( ; s<steps.size(); s++ ) {
+            CategoryGenStep *step = steps.getElement( s );
+            if( step->outcome != CATGEN_BLOCKED ) {
+                addGeneratedTrans( &( step->trans ) );
                 }
             }
-        
 
-        
         printf( "Auto-generated %d transitions based on pattern categories\n",
                 records.size() - numRecords );
-        
+
         numRecords = records.size();
         }
 

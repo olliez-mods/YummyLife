@@ -79,6 +79,7 @@ EditorCategoryPage::EditorCategoryPage()
         : mObjectParentPicker( &objectPickableParent, -410, 90 ),
           mObjectChildPicker( &objectPickableChild, +410, 90 ),
           mTransEditorButton( mainFont, 0, 260, "Transitions" ),
+          mTestButton( mainFont, 200, 260, "Test" ),
           mIsPatternCheckbox( 220, 0, 2 ),
           mIsProbSetCheckbox( 220, -20, 2 ),
           mMakeUniformButton( smallFont, 220, -80, "Make Uniform" ) {
@@ -90,6 +91,7 @@ EditorCategoryPage::EditorCategoryPage()
     addComponent( &mObjectChildPicker );
     addComponent( &mObjectParentPicker );
     addComponent( &mTransEditorButton );
+    addComponent( &mTestButton );
     addComponent( &mIsPatternCheckbox );
     addComponent( &mIsProbSetCheckbox );
     addComponent( &mMakeUniformButton );
@@ -99,6 +101,7 @@ EditorCategoryPage::EditorCategoryPage()
     mObjectParentPicker.addActionListener( this );
     
     mTransEditorButton.addActionListener( this );
+    mTestButton.addActionListener( this );
     
     mIsPatternCheckbox.addActionListener( this );
     mIsProbSetCheckbox.addActionListener( this );
@@ -203,7 +206,10 @@ void EditorCategoryPage::actionPerformed( GUIComponent *inTarget ) {
         }
     else if( inTarget == &mTransEditorButton ) {
         setSignal( "transEditor" );
-        }    
+        }
+    else if( inTarget == &mTestButton ) {
+        setSignal( "categoryTest" );
+        }
     else if( inTarget == &mIsPatternCheckbox ) {
         char set = mIsPatternCheckbox.getToggled();
         
@@ -528,9 +534,21 @@ void EditorCategoryPage::makeActive( char inFresh ) {
         }
     
     mCurrentWeightDigit = 0;
-    
+
+    // redoSearch clears the pickers' selections and reports that as
+    // nothing picked, keep what was being worked on
+    int oldCategory = mCurrentCategory;
+    int oldObject = mCurrentObject;
+    int oldSelectionIndex = mSelectionIndex;
+
     mObjectChildPicker.redoSearch( false );
     mObjectParentPicker.redoSearch( false );
+
+    mCurrentCategory = oldCategory;
+    mCurrentObject = oldObject;
+    mSelectionIndex = oldSelectionIndex;
+
+    updateCheckbox();
     }
 
 

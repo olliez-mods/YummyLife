@@ -143,6 +143,7 @@ set(EDITOR_SOURCE_FILES
     gameSource/zoomView.cpp
     gameSource/categoryBank.cpp
     gameSource/EditorCategoryPage.cpp
+    gameSource/EditorCategoryTestPage.cpp
     gameSource/RadioButtonSet.cpp
     gameSource/DropDownSet.cpp
     gameSource/EditorScenePage.cpp

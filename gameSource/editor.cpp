@@ -62,6 +62,7 @@ int accountHmacVersionNumber = 0;
 #include "EditorTransitionPage.h"
 #include "EditorAnimationPage.h"
 #include "EditorCategoryPage.h"
+#include "EditorCategoryTestPage.h"
 #include "EditorScenePage.h"
 #include "EditorExportPage.h"
 #include "EditorBundleImportPage.h"
@@ -105,6 +106,7 @@ EditorObjectPage *objectPage;
 EditorTransitionPage *transPage;
 EditorAnimationPage *animPage;
 EditorCategoryPage *categoryPage;
+EditorCategoryTestPage *categoryTestPage;
 EditorScenePage *scenePage;
 EditorExportPage *exportPage;
 EditorBundleImportPage *bundleImportPage;
@@ -519,6 +521,7 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
     transPage = new EditorTransitionPage;
     animPage = new EditorAnimationPage;
     categoryPage = new EditorCategoryPage;
+    categoryTestPage = new EditorCategoryTestPage;
     scenePage = new EditorScenePage;
     exportPage = new EditorExportPage;
     bundleImportPage = new EditorBundleImportPage;
@@ -577,6 +580,7 @@ void freeFrameDrawer() {
     delete transPage;
     delete animPage;
     delete categoryPage;
+    delete categoryTestPage;
     delete scenePage;
     delete exportPage;
     delete bundleImportPage;
@@ -1432,6 +1436,19 @@ void drawFrame( char inUpdate ) {
         else if( currentGamePage == categoryPage ) {
             if( categoryPage->checkSignal( "transEditor" ) ) {
                 currentGamePage = transPage;
+                currentGamePage->base_makeActive( true );
+                }
+            else if( categoryPage->checkSignal( "categoryTest" ) ) {
+                categoryTestPage->setSubject(
+                    categoryPage->getCurrentCategory(),
+                    categoryPage->getCurrentObject() );
+                currentGamePage = categoryTestPage;
+                currentGamePage->base_makeActive( true );
+                }
+            }
+        else if( currentGamePage == categoryTestPage ) {
+            if( categoryTestPage->checkSignal( "categoryEditor" ) ) {
+                currentGamePage = categoryPage;
                 currentGamePage->base_makeActive( true );
                 }
             }
