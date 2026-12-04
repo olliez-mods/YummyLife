@@ -19927,6 +19927,359 @@ static void chdirToDataFolder( const char *inArg0 ) {
 
 
 
+// YummyLife:  hot reload of objects, categories and transitions, asked for
+// by the editor through a flag file in the data folder it shares with us
+
+static File *getDataReloadFlag() {
+    File objectsDir( NULL, "objects" );
+    return objectsDir.getChildFile( "reloadData.flag" );
+    }
+
+
+static void removeDataReloadFlag() {
+    File *flag = getDataReloadFlag();
+    
+    if( flag->exists() ) {
+        flag->remove();
+        }
+    delete flag;
+    }
+
+
+// use and variable dummy IDs shift when the banks reload, so a slot holding
+// one is remembered as its parent plus the dummy's index
+typedef struct ReloadIDSlot {
+        int *slot;
+        // 'u' use dummy, 'v' variable dummy, 'r' regular object
+        char marker;
+        int dummyIndex;
+    } ReloadIDSlot;
+
+
+// negative values in contained lists mark sub-containers, inAllowNegative
+// keeps that sign
+static void stashReloadID( SimpleVector<ReloadIDSlot> *inSlots, int *inSlot,
+                           char inAllowNegative = false ) {
+    int id = *inSlot;
+
+    char negative = false;
+    
+    if( id < 0 && inAllowNegative ) {
+        negative = true;
+        id = -id;
+        }
+
+    if( id <= 0 ) {
+        return;
+        }
+
+    ObjectRecord *o = getObject( id );
+    
+    if( o == NULL ) {
+        return;
+        }
+    
+    ReloadIDSlot r = { inSlot, 'r', -1 };
+    
+    int parentID = id;
+    
+    if( o->isUseDummy ) {
+        ObjectRecord *parent = getObject( o->useDummyParent );
+        
+        if( parent != NULL ) {
+            for( int i=0; i<parent->numUses - 1; i++ ) {
+                if( parent->useDummyIDs[i] == id ) {
+                    r.marker = 'u';
+                    r.dummyIndex = i;
+                    parentID = parent->id;
+                    break;
+                    }
+                }
+            }
+        }
+    else if( o->isVariableDummy ) {
+        ObjectRecord *parent = getObject( o->variableDummyParent );
+        
+        if( parent != NULL ) {
+            for( int i=0; i<parent->numVariableDummyIDs; i++ ) {
+                if( parent->variableDummyIDs[i] == id ) {
+                    r.marker = 'v';
+                    r.dummyIndex = i;
+                    parentID = parent->id;
+                    break;
+                    }
+                }
+            }
+        }
+    
+    *inSlot = negative ? -parentID : parentID;
+    
+    inSlots->push_back( r );
+    }
+
+
+// a slot whose object no longer exists becomes 0
+static void restoreReloadID( ReloadIDSlot *inR ) {
+    int id = *( inR->slot );
+    
+    char negative = id < 0;
+    
+    if( negative ) {
+        id = -id;
+        }
+    
+    ObjectRecord *o = getObject( id );
+    
+    if( o == NULL ) {
+        *( inR->slot ) = 0;
+        return;
+        }
+
+    if( inR->marker == 'u' && o->numUses - 1 > inR->dummyIndex ) {
+        id = o->useDummyIDs[ inR->dummyIndex ];
+        }
+    else if( inR->marker == 'v' && 
+             o->numVariableDummyIDs > inR->dummyIndex ) {
+        id = o->variableDummyIDs[ inR->dummyIndex ];
+        }
+    
+    *( inR->slot ) = negative ? -id : id;
+    }
+
+
+static void removeZeroIDs( SimpleVector<int> *inIDs, 
+                           SimpleVector<timeSec_t> *inEtas ) {
+    for( int i=inIDs->size() - 1; i>=0; i-- ) {
+        if( inIDs->getElementDirect( i ) == 0 ) {
+            inIDs->deleteElement( i );
+            
+            if( i < inEtas->size() ) {
+                inEtas->deleteElement( i );
+                }
+            }
+        }
+    }
+
+
+// drops what the reload deleted from a player's hands and clothing
+static void removeDeletedHeld( LiveObject *inPlayer ) {
+    if( inPlayer->holdingID == 0 ) {
+        if( inPlayer->numContained > 0 ) {
+            clearPlayerHeldContained( inPlayer );
+            }
+        inPlayer->holdingEtaDecay = 0;
+        }
+    
+    for( int c=inPlayer->numContained - 1; c>=0; c-- ) {
+        if( inPlayer->containedIDs[c] != 0 ) {
+            removeZeroIDs( &( inPlayer->subContainedIDs[c] ),
+                           &( inPlayer->subContainedEtaDecays[c] ) );
+            continue;
+            }
+        
+        for( int i=c; i<inPlayer->numContained - 1; i++ ) {
+            inPlayer->containedIDs[i] = inPlayer->containedIDs[i+1];
+            inPlayer->containedEtaDecays[i] = 
+                inPlayer->containedEtaDecays[i+1];
+            
+            inPlayer->subContainedIDs[i].deleteAll();
+            inPlayer->subContainedIDs[i].push_back_other( 
+                &( inPlayer->subContainedIDs[i+1] ) );
+            
+            inPlayer->subContainedEtaDecays[i].deleteAll();
+            inPlayer->subContainedEtaDecays[i].push_back_other( 
+                &( inPlayer->subContainedEtaDecays[i+1] ) );
+            }
+        inPlayer->numContained --;
+        
+        inPlayer->subContainedIDs[ inPlayer->numContained ].deleteAll();
+        inPlayer->subContainedEtaDecays[ inPlayer->numContained ].deleteAll();
+        }
+    
+    if( inPlayer->numContained == 0 && inPlayer->containedIDs != NULL ) {
+        clearPlayerHeldContained( inPlayer );
+        }
+    
+    for( int c=0; c<NUM_CLOTHING_PIECES; c++ ) {
+        if( clothingByIndex( inPlayer->clothing, c ) == NULL ) {
+            inPlayer->clothingContained[c].deleteAll();
+            inPlayer->clothingContainedEtaDecays[c].deleteAll();
+            }
+        else {
+            removeZeroIDs( &( inPlayer->clothingContained[c] ),
+                           &( inPlayer->clothingContainedEtaDecays[c] ) );
+            }
+        }
+    }
+
+
+static void sendToAllConnected( const char *inMessage ) {
+    int len = strlen( inMessage );
+    
+    for( int i=0; i<players.size(); i++ ) {
+        LiveObject *o = players.getElement( i );
+        
+        if( ! o->error && o->connected ) {
+            sendMessageToPlayer( o, (char*)inMessage, len );
+            }
+        }
+    }
+
+
+static void reloadGameData() {
+    double startTime = Time::getCurrentTime();
+
+    AppLog::info( "Reloading objects, categories and transitions" );
+    
+    
+    SimpleVector<ReloadIDSlot> slots;
+
+    int numPlayers = players.size();
+
+    // clothing is held as pointers into the object bank, so keep IDs
+    int *clothingIDs = new int[ numPlayers * NUM_CLOTHING_PIECES + 1 ];
+    
+    for( int i=0; i<numPlayers; i++ ) {
+        LiveObject *o = players.getElement( i );
+        
+        if( o->holdingID > 0 ) {
+            stashReloadID( &slots, &( o->holdingID ) );
+            }
+        
+        for( int c=0; c<o->numContained; c++ ) {
+            stashReloadID( &slots, &( o->containedIDs[c] ), true );
+            
+            for( int s=0; s<o->subContainedIDs[c].size(); s++ ) {
+                stashReloadID( &slots, 
+                               o->subContainedIDs[c].getElement( s ) );
+                }
+            }
+        
+        for( int c=0; c<NUM_CLOTHING_PIECES; c++ ) {
+            int *idSlot = &( clothingIDs[ i * NUM_CLOTHING_PIECES + c ] );
+            
+            ObjectRecord *cO = clothingByIndex( o->clothing, c );
+            
+            *idSlot = ( cO == NULL ) ? 0 : cO->id;
+            
+            stashReloadID( &slots, idSlot );
+            
+            for( int s=0; s<o->clothingContained[c].size(); s++ ) {
+                stashReloadID( &slots, 
+                               o->clothingContained[c].getElement( s ) );
+                }
+            }
+        
+        stashReloadID( &slots, &( o->embeddedWeaponID ) );
+        stashReloadID( &slots, &( o->heldTransitionSourceID ) );
+        stashReloadID( &slots, &( o->murderSourceID ) );
+        stashReloadID( &slots, &( o->deathSourceID ) );
+        stashReloadID( &slots, &( o->lastAteID ) );
+        stashReloadID( &slots, &( o->justAteID ) );
+        }
+    
+    for( int i=0; i<activeKillStates.size(); i++ ) {
+        stashReloadID( &slots, 
+                       &( activeKillStates.getElement( i )->killerWeaponID ) );
+        }
+
+    
+    mapPrepareDataReload();
+    
+    freeFoodLog();
+    freeFailureLog();
+    
+    freeTransBank();
+    freeCategoryBank();
+    freeObjectBank();
+    
+    const char *cachedFolders[3] = { "objects", "categories", "transitions" };
+    
+    for( int i=0; i<3; i++ ) {
+        File dir( NULL, cachedFolders[i] );
+        File *cacheFile = dir.getChildFile( "cache.fcz" );
+        cacheFile->remove();
+        delete cacheFile;
+        }
+    
+    char rebuilding;
+    
+    initObjectBankStart( &rebuilding, true, true );
+    while( initObjectBankStep() < 1.0 );
+    initObjectBankFinish();
+
+    initCategoryBankStart( &rebuilding );
+    while( initCategoryBankStep() < 1.0 );
+    initCategoryBankFinish();
+
+    initTransBankStart( &rebuilding, true, true, true, true );
+    while( initTransBankStep() < 1.0 );
+    initTransBankFinish();
+    
+    initFoodLog();
+    initFailureLog();
+    
+    mapFinishDataReload();
+
+    
+    for( int i=0; i<slots.size(); i++ ) {
+        restoreReloadID( slots.getElement( i ) );
+        }
+    
+    for( int i=0; i<numPlayers; i++ ) {
+        LiveObject *o = players.getElement( i );
+        
+        for( int c=0; c<NUM_CLOTHING_PIECES; c++ ) {
+            int id = clothingIDs[ i * NUM_CLOTHING_PIECES + c ];
+            
+            setClothingByIndex( &( o->clothing ), c, 
+                                ( id > 0 ) ? getObject( id ) : NULL );
+            }
+        
+        removeDeletedHeld( o );
+        }
+    
+    delete [] clothingIDs;
+    
+    AppLog::infoF( "Reload done in %.2f seconds", 
+                   Time::getCurrentTime() - startTime );
+    }
+
+
+static double lastDataReloadCheckTime = 0;
+
+
+static void checkDataReloadFlag() {
+    double curTime = Time::getCurrentTime();
+    
+    if( curTime - lastDataReloadCheckTime < 1 ) {
+        return;
+        }
+    lastDataReloadCheckTime = curTime;
+    
+    File *flag = getDataReloadFlag();
+    
+    char found = flag->exists();
+    
+    if( found ) {
+        flag->remove();
+        }
+    delete flag;
+    
+    if( ! found ) {
+        return;
+        }
+
+    // clients stop acting and stop timing us out until DREND, then restart
+    sendToAllConnected( "DRST\n#" );
+    
+    reloadGameData();
+    
+    sendToAllConnected( "DREND\n#" );
+    }
+
+
+
 int main( int inNumArgs, const char **inArgs ) {
     // before anything else:  every path below this point is relative to the
     // working directory, including the settings folders checked next
@@ -20314,6 +20667,10 @@ int main( int inNumArgs, const char **inArgs ) {
         }
 
 
+    // we're loading fresh data anyway
+    removeDataReloadFlag();
+
+
     char rebuilding;
 
     // NOTE:
@@ -20499,6 +20856,8 @@ int main( int inNumArgs, const char **inArgs ) {
     while( !quit ) {
 
         double curStepTime = Time::getCurrentTime();
+
+        checkDataReloadFlag();
         
         // flush past players hourly
         if( curStepTime - lastPastPlayerFlushTime > 3600 ) {

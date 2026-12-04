@@ -260,6 +260,9 @@ void freeCategoryBank() {
         }
 
     delete [] reverseMap;
+
+    // so the bank can be loaded again in the same run
+    records.deleteAll();
     }
 
 

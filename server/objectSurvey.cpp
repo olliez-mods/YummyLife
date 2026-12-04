@@ -241,8 +241,12 @@ void stepObjectSurvey() {
             for( int i=0; i<objectSurveyRecords.size(); i++ ) {
                 SurveyRecord *r = objectSurveyRecords.getElement( i );
                 
+                ObjectRecord *o = getObject( r->id );
+
+                // gone if the data was reloaded mid-survey
                 fprintf( f, "%d [%d] %s\n",
-                         r->count, r->id, getObject( r->id )->description );
+                         r->count, r->id, 
+                         ( o != NULL ) ? o->description : "(removed)" );
                 }
             fclose( f );
             }
