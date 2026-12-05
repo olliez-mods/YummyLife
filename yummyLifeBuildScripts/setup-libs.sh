@@ -23,6 +23,9 @@ echo Removing existing folder/files
 rm -rf ./SDL-devel-1.2.15-mingw32.tar.gz
 rm -rf ./CPP-HTTPLib
 rm -rf ./nlohmann
+rm -rf ./miniaudio
+rm -rf ./opus-1.6.1.tar.gz
+rm -rf ./opus-1.6.1
 if [ "$host_os" != "Darwin" ]; then
   rm -rf ./SDL-1.2.15
   rm -rf ./._SDL-1.2.15
@@ -94,6 +97,16 @@ if [ "$host_os" != "Darwin" ]; then
   echo -------------------
   echo
 fi
+
+# Voice chat: miniaudio is a single header, opus is built from source by CMake
+echo ------ VOICE ------
+mkdir -p ./miniaudio
+download https://raw.githubusercontent.com/mackron/miniaudio/0.11.26/miniaudio.h ./miniaudio/miniaudio.h
+download https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
+tar zxf opus-1.6.1.tar.gz
+rm opus-1.6.1.tar.gz
+echo -------------------
+echo
 
 # Download single header file for nlohmann/json
 echo -- NLOHMANN/JSON --

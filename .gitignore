@@ -60,6 +60,10 @@ nlohmann
 
 zlib-1.3.1/
 libpng-1.6.44/
+miniaudio/
+opus-1.6.1/
+
+ai-docs/
 
 # macOS:
 .DS_Store

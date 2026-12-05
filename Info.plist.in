@@ -21,6 +21,8 @@
          swallows them and breaks movement. -->
     <key>ApplePressAndHoldEnabled</key>
     <false/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>YummyLife uses the microphone for voice chat.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

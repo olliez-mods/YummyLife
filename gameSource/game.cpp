@@ -133,6 +133,7 @@ CustomRandomSource randSource( 34957197 );
 #include "whiteSprites.h"
 
 #include "hetuwmod.h"
+#include "voiceAudio.h"
 #include "message.h"
 
 #include "yummyLife.h"
@@ -558,6 +559,7 @@ void initDrawString( int inWidth, int inHeight ) {
     toggleTransparentCropping( true );
     
 	HetuwMod::init();
+	VoiceAudio::init();
 	hetuwSetViewSize();
 
     mainFont = new Font( getFontTGAFileName(), 6, 16, false, 16 );
@@ -979,6 +981,8 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
 
 
 void freeFrameDrawer() {
+
+    VoiceAudio::shutdown();
 
 
     freeSprite( instructionsSprite );

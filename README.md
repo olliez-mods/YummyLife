@@ -211,7 +211,7 @@ Install [Homebrew](https://brew.sh/), then from the `yummyLifeBuildScripts` fold
 ```
 
 That installs `cmake`, `sdl12-compat`, `openssl@3` and `libpng` through Homebrew and
-downloads the header-only libraries. SDL 1.2 itself is unmaintained and no longer builds
+downloads the header-only libraries and the voice chat libraries (miniaudio and Opus). SDL 1.2 itself is unmaintained and no longer builds
 on modern macOS; [sdl12-compat](https://github.com/libsdl-org/sdl12-compat) provides the
 same API on top of SDL2, and is what Homebrew ships.
 

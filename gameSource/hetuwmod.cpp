@@ -25,6 +25,7 @@
 #include "yumConfig.h"
 #include "fitnessScore.h"
 #include "yumRebirthComponent.h"
+#include "voiceAudio.h"
 
 #include "yummyLife.h"
 #include "yummyGPS.h"
@@ -1158,6 +1159,8 @@ void HetuwMod::initSettings() {
 	yumConfig::registerMappedSetting("auto_name_mode", autoNameMode, autoNameModeMap, {postComment: " // sequential, shuffle, or off"});
 
 	yumConfig::registerSetting("auto_die_unless", defaultAutoDieOptions, {preComment: "\n// comma-separated auto /DIE options to pre-select on startup\n// (example: ARCTIC,JUNGLE,DESERT,MALE)\n"});
+
+	yumConfig::registerSetting("voice_loopback_test", VoiceAudio::loopbackTest, {preComment: "\n// plays your microphone back to you after a second, to test voice audio (use headphones)\n", hidden: true});
 
 	// Compatibility options
 

@@ -33,6 +33,8 @@ set(CLIENT_COMPILE_OPTIONS -Wall -Wwrite-strings -Wchar-subscripts -Wparentheses
 
 include_directories(.)
 
+include(cmake/Voice.cmake)
+
 if(WIN32)
     add_definitions(-DWIN32 -DWIN_32 -DSTATICLIB -DCPPHTTPLIB_OPENSSL_SUPPORT)
 
@@ -53,6 +55,7 @@ if(WIN32)
     add_executable(YummyLife_windows ${CLIENT_SOURCE_FILES} ${MINORGEMS_SOURCE_FILES} icon.rc)
     target_compile_options(YummyLife_windows PRIVATE ${CLIENT_COMPILE_OPTIONS})
     target_link_libraries(YummyLife_windows opengl32 glu32 mingw32 SDLmain SDL wsock32 winmm ssl crypto ws2_32 crypt32 shell32)
+    yummylife_voice(YummyLife_windows)
     target_link_options(YummyLife_windows PRIVATE -mwindows -static-libstdc++ -static-libgcc)
 
     # The editor, cross-compiled. Unlike the native editors there is no system
@@ -139,6 +142,7 @@ elseif(APPLE)
     find_package(SDL REQUIRED)
     target_include_directories(YummyLife_mac PRIVATE ${SDL_INCLUDE_DIR})
     target_link_libraries(YummyLife_mac ${SDL_LIBRARY})
+    yummylife_voice(YummyLife_mac)
 
     # openssl@3 is keg-only in Homebrew, so it is not in the default
     # search prefixes; ask brew where it lives (works for both the
@@ -198,6 +202,7 @@ else()
     find_package(SDL REQUIRED)
     include_directories(${SDL_INCLUDE_DIR})
     target_link_libraries(YummyLife_linux ${SDL_LIBRARY})
+    yummylife_voice(YummyLife_linux)
 
     find_package(OpenSSL REQUIRED)
     target_include_directories(YummyLife_linux PUBLIC ${OPENSSL_INCLUDE_DIR})
