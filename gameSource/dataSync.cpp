@@ -159,7 +159,7 @@ static char isSameFile( const std::string &inA, const std::string &inB ) {
 static char isIgnoredName( const std::string &inName ) {
     return inName.size() == 0 || inName[0] == '.' ||
         hasEnding( inName, ".fcz" ) || hasEnding( inName, "~" ) ||
-        inName == "Thumbs.db";
+        hasEnding( inName, ".flag" ) || inName == "Thumbs.db";
     }
 
 
