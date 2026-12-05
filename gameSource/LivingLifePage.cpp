@@ -64,6 +64,8 @@
 
 #include "hetuwmod.h"
 #include "phex.h"
+#include "voicePanel.h"
+#include "voiceChat.h"
 #include <string>
 #include "minitech.h"
 #include "yumRebirthComponent.h"
@@ -5659,6 +5661,17 @@ int LivingLifePage::getBadgeObjectID( LiveObject *inPlayer ) {
 
 
 
+doublePair getSpeechOffset( LiveObject *inPlayer );
+
+
+// voice icons follow the head as it is drawn, riding or held
+static void noteHead( LiveObject *inPlayer, doublePair inPos ) {
+    // speech starts 84 above the middle of the head
+    doublePair offset = getSpeechOffset( inPlayer );
+    VoiceChat::drewPlayer( inPlayer->id, inPos.x, inPos.y + offset.y - 84 );
+    }
+
+
 ObjectAnimPack LivingLifePage::drawLiveObject( 
     LiveObject *inObj,
     SimpleVector<LiveObject *> *inSpeakers,
@@ -5991,6 +6004,7 @@ ObjectAnimPack LivingLifePage::drawLiveObject(
             personPos = add( personPos, inObj->ridingOffset );
             }
         
+        noteHead( inObj, personPos );
 
         setAnimationEmotion( inObj->currentEmot );
         addExtraAnimationEmotions( &( inObj->permanentEmots ) );
@@ -6222,6 +6236,7 @@ ObjectAnimPack LivingLifePage::drawLiveObject(
                 }
 
             personPos = add( personPos, inObj->ridingOffset );
+            noteHead( inObj, personPos );
 
             setAnimationEmotion( inObj->currentEmot );
             addExtraAnimationEmotions( &( inObj->permanentEmots ) );
@@ -6402,6 +6417,8 @@ ObjectAnimPack LivingLifePage::drawLiveObject(
                                 0, NULL, NULL );
                 
                 setAnimationEmotion( NULL );
+
+                noteHead( babyO, babyHeldPos );
 
                 if( babyO->currentSpeech != NULL ) {
                     
@@ -25998,6 +26015,8 @@ void LivingLifePage::pointerDown( float inX, float inY ) {
         }
 
     
+    if( VoicePanel::mouseDown( inX, inY ) ) return;
+
     if( hetuwMinitechLookupClick( inX, inY ) ) return;
 	
     if (!mForceGroundClick && 
@@ -27719,6 +27738,7 @@ void LivingLifePage::pointerUp( float inX, float inY ) {
         return;
         }
     
+	if (VoicePanel::mouseUp()) return;
 	if (Phex::onMouseUp(inX, inY)) return;
 	HetuwMod::onMouseEvent(inX, inY);
     lastMouseX = inX;
@@ -27933,6 +27953,8 @@ void LivingLifePage::keyDown( unsigned char inASCII ) {
 
     
     registerTriggerKeyCommand( inASCII, this );
+
+    if( mServerSocket != -1 && VoicePanel::keyDown( inASCII ) ) return;
 
 
     if( mServerSocket == -1 ) {

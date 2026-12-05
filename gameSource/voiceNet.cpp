@@ -206,6 +206,7 @@ struct VoiceNet::Shared {
     std::vector<uint32_t> nearby;
     bool nearbyChanged = false;
     std::deque<std::string> audio;
+    std::deque<std::string> commands;
     std::deque<Event> events;
     double lastKeepAlive = 0;
 
@@ -415,6 +416,7 @@ void VoiceNet::Shared::handleLine( const std::string &inLine ) {
             Event event;
             event.type = Event::STATUS;
             event.access = message.at( "access" ).get<bool>();
+            event.line = inLine;
             post( event );
             }
         else if( type == "peers" ) {
@@ -423,10 +425,17 @@ void VoiceNet::Shared::handleLine( const std::string &inLine ) {
             for( const json &p : message.at( "peers" ) ) {
                 Peer peer;
                 peer.playerID = p.at( "player_id" ).get<uint32_t>();
+                peer.account = p.at( "account" ).get<std::string>();
                 peer.name = p.at( "name" ).get<std::string>();
                 peer.muted = p.value( "muted", false );
                 event.peers.push_back( peer );
                 }
+            post( event );
+            }
+        else if( type == "ok" || type == "failed" || type == "list" || type == "users" ) {
+            Event event;
+            event.type = Event::MESSAGE;
+            event.line = inLine;
             post( event );
             }
         else if( type == "error" ) {
@@ -469,6 +478,7 @@ void VoiceNet::Shared::startAudio( const json &inWelcome ) {
         std::lock_guard<std::mutex> hold( lock );
         nearbyChanged = true;
         audio.clear();
+        commands.clear();
         }
     Event event;
     event.type = Event::ONLINE;
@@ -564,6 +574,12 @@ void VoiceNet::Shared::serve( unsigned inGeneration ) {
             if( online && nearbyChanged ) {
                 sendLine( { { "type", "nearby" }, { "ids", nearby } } );
                 nearbyChanged = false;
+                }
+            if( online ) {
+                for( const std::string &command : commands ) {
+                    outgoing += command + "\n";
+                    }
+                commands.clear();
                 }
             frames.swap( audio );
             }
@@ -727,6 +743,14 @@ void VoiceNet::setNearby( const std::vector<uint32_t> &inPlayerIDs ) {
     if( inPlayerIDs != mShared->nearby ) {
         mShared->nearby = inPlayerIDs;
         mShared->nearbyChanged = true;
+        }
+    }
+
+
+void VoiceNet::sendCommand( const std::string &inLine ) {
+    std::lock_guard<std::mutex> hold( mShared->lock );
+    if( mShared->wanted && mShared->commands.size() < 20 ) {
+        mShared->commands.push_back( inLine );
         }
     }
 

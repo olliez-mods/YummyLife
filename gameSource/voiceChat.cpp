@@ -3,6 +3,7 @@
 // first, it brings in winsock2.h which has to come before windows.h
 #include "voiceNet.h"
 #include "voiceAudio.h"
+#include "voicePanel.h"
 
 #include "hetuwmod.h"
 #include "phex.h"
@@ -13,7 +14,7 @@
 
 #include <algorithm>
 #include <math.h>
-#include <vector>
+#include <map>
 
 #include "minorGems/game/game.h"
 #include "minorGems/game/gameGraphics.h"
@@ -36,6 +37,7 @@ static const double PAN_TILES = 12;          // furthest left or right from here
 static const double MAX_PAN = 0.8;           // the far ear keeps the rest
 static const double TALKING_AGE = 1;
 static const double TILE = 128;              // map units
+static const double ICON_ABOVE = 58;         // from the middle of the head
 
 static bool on = false;
 static bool alive = false;
@@ -52,6 +54,8 @@ static std::string secret;
 static std::string secretHash;
 static std::string lastSaid;
 static std::string lastPeers;
+static std::map<uint32_t, VoiceNet::Peer> peers; // in range, can hear each other
+static std::map<int, doublePair> heads;      // drawn this frame
 static VoiceNet *net = NULL;
 
 
@@ -102,9 +106,11 @@ static void dropConnection() {
         net->disconnect();
         }
     VoiceAudio::clearSpeakers();
+    VoicePanel::forget();
     online = false;
     access = false;
     lastPeers = "";
+    peers.clear();
     }
 
 
@@ -124,6 +130,35 @@ void shutdown() {
 
 bool isOn() {
     return on;
+    }
+
+
+bool isOnline() {
+    return online;
+    }
+
+
+std::string statusText() {
+    if( !on ) {
+        return "Off";
+        }
+    if( online ) {
+        if( !access ) {
+            return "Connected, nobody has vouched for you yet";
+            }
+        return std::string( "Connected, hold " ) + (char)HetuwMod::charKey_VoiceTalk + " to talk";
+        }
+    if( !Phex::isReadyForVoice() ) {
+        return "Waiting for Phex";
+        }
+    return problem && !lastSaid.empty() ? lastSaid : "Connecting...";
+    }
+
+
+void sendCommand( const std::string &inLine ) {
+    if( online && net != NULL ) {
+        net->sendCommand( inLine );
+        }
     }
 
 
@@ -238,7 +273,11 @@ static void handleEvents() {
                     say( "No microphone, you can only listen" );
                     }
                 break;
+            case VoiceNet::Event::MESSAGE:
+                VoicePanel::onMessage( event.line );
+                break;
             case VoiceNet::Event::STATUS:
+                VoicePanel::onMessage( event.line );
                 access = event.access;
                 if( access ) {
                     std::string key( 1, (char)HetuwMod::charKey_VoiceTalk );
@@ -250,7 +289,9 @@ static void handleEvents() {
                 break;
             case VoiceNet::Event::PEERS: {
                 std::string names;
+                peers.clear();
                 for( const VoiceNet::Peer &p : event.peers ) {
+                    peers[p.playerID] = p;
                     names += ( names.empty() ? "" : ", " ) + p.name;
                     }
                 if( names != lastPeers ) {
@@ -263,9 +304,11 @@ static void handleEvents() {
             case VoiceNet::Event::OFFLINE:
                 stopTalking();
                 VoiceAudio::clearSpeakers();
+                VoicePanel::forget();
                 online = false;
                 access = false;
                 lastPeers = "";
+                peers.clear();
                 problem = true;
                 nextRequest = game_getCurrentTime() + RETRY_SECONDS;
                 say( "Disconnected, " + event.reason );
@@ -289,11 +332,12 @@ static doublePair positionOf( LiveObject *inObject ) {
     }
 
 
-static void sendNearby() {
+// players within voice range, nearest first
+static std::vector<std::pair<double, LiveObject *> > around() {
     LiveObject *us = HetuwMod::ourLiveObject;
     doublePair here = positionOf( us );
 
-    std::vector<std::pair<double, uint32_t> > found;
+    std::vector<std::pair<double, LiveObject *> > found;
     for( int i = 0; i < HetuwMod::gameObjects->size(); i++ ) {
         LiveObject *o = HetuwMod::gameObjects->getElement( i );
         if( o->id == us->id || o->outOfRange ) {
@@ -302,21 +346,60 @@ static void sendNearby() {
         doublePair there = positionOf( o );
         double distance = hypot( there.x - here.x, there.y - here.y );
         if( distance <= NEARBY_TILES ) {
-            found.push_back( std::make_pair( distance, (uint32_t)o->id ) );
+            found.push_back( std::make_pair( distance, o ) );
             }
         }
     std::sort( found.begin(), found.end() );
     if( found.size() > MAX_NEARBY ) {
         found.resize( MAX_NEARBY );
         }
+    return found;
+    }
 
+
+static void sendNearby() {
+    std::vector<std::pair<double, LiveObject *> > found = around();
     std::vector<uint32_t> ids;
     for( size_t i = 0; i < found.size(); i++ ) {
-        ids.push_back( found[i].second );
+        ids.push_back( (uint32_t)found[i].second->id );
         }
     // by ID, so people only swapping places is not a change
     std::sort( ids.begin(), ids.end() );
     net->setNearby( ids );
+    }
+
+
+std::vector<Person> peopleInSight() {
+    std::vector<Person> people;
+    if( !alive || HetuwMod::ourLiveObject == NULL ) {
+        return people;
+        }
+    std::vector<std::pair<double, LiveObject *> > found = around();
+    // by ID, so rows do not swap around as people move
+    std::sort( found.begin(), found.end(),
+               []( const std::pair<double, LiveObject *> &a,
+                   const std::pair<double, LiveObject *> &b ) {
+                   return a.second->id < b.second->id;
+                   } );
+    for( size_t i = 0; i < found.size(); i++ ) {
+        LiveObject *o = found[i].second;
+        Person person;
+        // who is talking comes first: it covers people Phex does not announce
+        auto voice = peers.find( (uint32_t)o->id );
+        if( voice != peers.end() ) {
+            person.account = voice->second.account;
+            }
+        else {
+            auto phex = Phex::playerIdToHash.find( o->id );
+            if( phex == Phex::playerIdToHash.end() ) {
+                continue;
+                }
+            person.account = phex->second;
+            }
+        person.character = o->name != NULL ? o->name : "";
+        people.push_back( person );
+        }
+    return people;
     }
 
 
@@ -341,44 +424,96 @@ static void placeSpeakers() {
     }
 
 
-static void drawSpeakerIcon( doublePair inCenter ) {
-    setDrawColor( 0, 0, 0, 0.7f );
-    drawRect( inCenter, 22, 18 );
-    setDrawColor( 1, 1, 1, 1 );
-    doublePair magnet = { inCenter.x - 12, inCenter.y };
-    drawRect( magnet, 4, 5 );
-    double cone[6] = { inCenter.x - 10, inCenter.y,
-                       inCenter.x + 1, inCenter.y + 12,
-                       inCenter.x + 1, inCenter.y - 12 };
+static void drawDisc( doublePair inCenter, double inRadius ) {
+    const int SIDES = 24;
+    double points[SIDES * 6];
+    for( int i = 0; i < SIDES; i++ ) {
+        double from = 6.283185307 * i / SIDES;
+        double to = 6.283185307 * ( i + 1 ) / SIDES;
+        double *p = points + i * 6;
+        p[0] = inCenter.x;
+        p[1] = inCenter.y;
+        p[2] = inCenter.x + inRadius * cos( from );
+        p[3] = inCenter.y + inRadius * sin( from );
+        p[4] = inCenter.x + inRadius * cos( to );
+        p[5] = inCenter.y + inRadius * sin( to );
+        }
+    drawTriangles( SIDES, points );
+    }
+
+
+// faint while quiet, green while talking
+static void drawVoiceIcon( doublePair inCenter, bool inTalking, bool inMuted ) {
+    double size = 0.7;
+    if( inTalking ) {
+        setDrawColor( 0.1f, 0.65f, 0.25f, 0.95f );
+        }
+    else {
+        setDrawColor( 0, 0, 0, 0.45f );
+        }
+    drawDisc( inCenter, 23 * size );
+
+    float alpha = inTalking ? 1 : 0.75f;
+    setDrawColor( 1, 1, 1, alpha );
+    doublePair magnet = { inCenter.x - 11 * size, inCenter.y };
+    drawRect( magnet, 4 * size, 5 * size );
+    double cone[6] = { inCenter.x - 9 * size, inCenter.y,
+                       inCenter.x + 1 * size, inCenter.y + 12 * size,
+                       inCenter.x + 1 * size, inCenter.y - 12 * size };
     drawTriangles( 1, cone );
-    doublePair wave = { inCenter.x + 7, inCenter.y };
-    drawRect( wave, 2, 6 );
-    wave.x += 8;
-    drawRect( wave, 2, 11 );
+
+    if( inMuted ) {
+        // you muted them: a red cross where the sound would be
+        setDrawColor( 1, 0.25f, 0.2f, 1 );
+        for( int side = -1; side <= 1; side += 2 ) {
+            double x = inCenter.x + 10 * size;
+            double d = 6 * size, w = 2 * size;
+            double bar[12] = { x - d - w, inCenter.y - side * d,
+                               x - d + w, inCenter.y - side * d,
+                               x + d + w, inCenter.y + side * d,
+                               x - d - w, inCenter.y - side * d,
+                               x + d + w, inCenter.y + side * d,
+                               x + d - w, inCenter.y + side * d };
+            drawTriangles( 2, bar );
+            }
+        }
+    else {
+        doublePair wave = { inCenter.x + 7 * size, inCenter.y };
+        drawRect( wave, 2 * size, 6 * size );
+        if( inTalking ) {
+            wave.x += 6 * size;
+            drawRect( wave, 2 * size, 11 * size );
+            }
+        }
+    }
+
+
+// on everyone you and they can hear each other, and on yourself
+void drewPlayer( int inPlayerID, double inHeadX, double inHeadY ) {
+    doublePair head = { inHeadX, inHeadY };
+    heads[inPlayerID] = head;
     }
 
 
 void draw() {
-    if( !on || !online || HetuwMod::ourLiveObject == NULL ) {
+    std::map<int, doublePair> drawn;
+    drawn.swap( heads );
+    if( !on || !online || !access || HetuwMod::ourLiveObject == NULL ) {
         return;
         }
-    for( int i = 0; i < HetuwMod::gameObjects->size(); i++ ) {
-        LiveObject *o = HetuwMod::gameObjects->getElement( i );
-        bool us = o->id == HetuwMod::ourLiveObject->id;
-        if( us ? !talking : ( o->outOfRange || HetuwMod::bHidePlayers
-                              || !VoiceAudio::isSpeaking( (uint32_t)o->id ) ) ) {
-            continue;
+    for( const auto &head : drawn ) {
+        bool speaking = talking;
+        bool muted = false;
+        if( head.first != HetuwMod::ourLiveObject->id ) {
+            auto peer = peers.find( (uint32_t)head.first );
+            if( peer == peers.end() ) {
+                continue;
+                }
+            muted = peer->second.muted;
+            speaking = !muted && VoiceAudio::isSpeaking( (uint32_t)head.first );
             }
-        doublePair at = positionOf( o );
-        at.x *= TILE;
-        at.y *= TILE;
-        // lower over children, and beside whoever is holding a baby
-        bool small = HetuwMod::livingLifePage->hetuwGetAge( o ) < 6;
-        at.y += small ? 80 : 118;
-        if( o->heldByAdultID != -1 ) {
-            at.x += 48;
-            }
-        drawSpeakerIcon( at );
+        doublePair at = { head.second.x, head.second.y + ICON_ABOVE };
+        drawVoiceIcon( at, speaking, muted );
         }
     }
 

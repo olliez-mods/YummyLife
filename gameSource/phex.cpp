@@ -15,6 +15,7 @@
 #include "yummyLife.h"
 #include "fitnessScore.h"
 #include "voiceChat.h"
+#include "voicePanel.h"
 
 #define ALWAYS_RECONNECT_PHEX_ON_BIRTH true
 
@@ -2261,7 +2262,7 @@ void Phex::drawVoiceButton() {
 }
 
 void Phex::onClickVoice() {
-	VoiceChat::toggle();
+	VoicePanel::toggle();
 }
 
 bool Phex::isReadyForVoice() {

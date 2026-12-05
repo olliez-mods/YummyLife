@@ -11,16 +11,18 @@ class VoiceNet {
 public:
     struct Peer {
         uint32_t playerID;
+        std::string account;
         std::string name;
         bool muted;
     };
 
     struct Event {
-        enum Type { ONLINE, OFFLINE, STATUS, PEERS };
+        enum Type { ONLINE, OFFLINE, STATUS, PEERS, MESSAGE };
         Type type;
         std::string reason;      // OFFLINE
         bool access;             // STATUS
         std::vector<Peer> peers; // PEERS
+        std::string line;        // STATUS and MESSAGE, as received
     };
 
     // called on the network thread
@@ -36,6 +38,9 @@ public:
     void disconnect();
 
     void setNearby( const std::vector<uint32_t> &inPlayerIDs );
+
+    // a panel message, one JSON object; dropped unless signed in
+    void sendCommand( const std::string &inLine );
 
     // one Opus frame, safe from any thread
     void sendAudio( const unsigned char *inData, int inLength );

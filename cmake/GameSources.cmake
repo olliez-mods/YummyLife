@@ -22,6 +22,7 @@ set(CLIENT_SOURCE_FILES
     gameSource/voiceAudio.cpp
     gameSource/voiceChat.cpp
     gameSource/voiceNet.cpp
+    gameSource/voicePanel.cpp
     gameSource/game.cpp
     gameSource/spriteBank.cpp
     gameSource/objectBank.cpp

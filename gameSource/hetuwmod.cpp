@@ -27,6 +27,7 @@
 #include "yumRebirthComponent.h"
 #include "voiceAudio.h"
 #include "voiceChat.h"
+#include "voicePanel.h"
 
 #include "yummyLife.h"
 #include "yummyGPS.h"
@@ -1339,6 +1340,7 @@ void HetuwMod::initOnBirth() { // will be called from LivingLifePage.cpp
 
 	Phex::onBirth();
 	VoiceChat::onBirth();
+	VoicePanel::close();
 
 	namesSeen.clear();
 	if (autoNameMode == NAME_MODE_SHUFFLE) {
@@ -1700,6 +1702,7 @@ void HetuwMod::onScroll(int dir) {
 	// YummyLife: the wheel never reaches a GamePage on its own, and the mod
 	// settings list is the one page that needs it
 	if (YumSettingsPage::handleScroll(dir)) return;
+	if (VoicePanel::scroll(dir)) return;
 	if (Phex::onScroll(dir)) return;
 
 	// ChatLog is open, and not holding shift
@@ -2580,6 +2583,7 @@ void HetuwMod::livingLifeDraw() {
 	if (bDrawUsesRemaining) drawUsesRemaining();
 	if (iStatueSpeechMode == 1) drawStatueSpeech();
 	if (bDrawHungerWarning) drawHungerWarning();
+	VoicePanel::draw();
 }
 
 void HetuwMod::drawCoordsHelpA() {
@@ -5120,6 +5124,7 @@ void HetuwMod::updatePlayersInRangePanel() {
 void HetuwMod::onOurDeath() {
 	
 	VoiceChat::onDeath();
+	VoicePanel::close();
 	if (!bWriteLogs) return;
 
 	for(unsigned k=0; k<playersInMap.size(); k++) {

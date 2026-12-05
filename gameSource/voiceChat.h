@@ -2,6 +2,7 @@
 #define VOICECHAT_INCLUDED
 
 #include <string>
+#include <vector>
 
 // In-game voice chat: asks Phex for a token, keeps the voice service told who
 // is nearby, and handles push-to-talk. Off until the player turns it on.
@@ -16,6 +17,22 @@ namespace VoiceChat {
     void step();
     // speaking icons, in map coordinates
     void draw();
+
+    struct Person {
+        std::string account;     // Phex public hash
+        std::string character;   // their name in game
+    };
+    // Phex users within sight right now
+    std::vector<Person> peopleInSight();
+
+    // where a player's head was just drawn, in map pixels
+    void drewPlayer( int inPlayerID, double inHeadX, double inHeadY );
+
+    bool isOnline();
+    std::string statusText();
+    // a panel message for the voice service
+    void sendCommand( const std::string &inLine );
+
     void onBirth();
     void onDeath();
 
