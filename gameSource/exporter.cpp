@@ -1,5 +1,6 @@
 #include <map>
 #include <set>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string>
 #include <vector>
@@ -395,9 +396,10 @@ void addExportObject( int inObjectID ) {
         // one that the synced data has is an edit of it, not a new object
         char *path = autoSprintf( "%s/objects/%d.txt", SYNC_MIRROR_DIR,
                                   inObjectID );
-        std::string text;
+        FILE *f = fopen( path, "rb" );
 
-        if( syncReadFile( path, &text ) ) {
+        if( f != NULL ) {
+            fclose( f );
             replaceObjectIDs.insert( inObjectID );
             }
         delete [] path;
