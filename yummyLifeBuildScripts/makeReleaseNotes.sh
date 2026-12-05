@@ -104,6 +104,24 @@ cat <<'EOT'
 
 ---
 
+### YummyEditor — drop into an existing game folder
+
+Put the file in the game folder, next to the game, the same way as the drop-in above.
+
+| Platform | Download | Size | Notes |
+|---|---|---|---|
+EOT
+
+row "Windows" "YummyEditor_windows.exe" "run it in place"
+row "Linux"   "YummyEditor_linux"       "\`chmod +x\` then run"
+row "macOS"   "YummyEditor_mac.zip"     "unzip to get \`YummyEditor.app\` — see note below"
+
+cat <<'EOT'
+
+---
+
+The complete downloads below include the game, YummyEditor and the server.
+
 ### OHOL — complete download, nothing else needed
 
 | Platform | Download | Size | Notes |
@@ -157,6 +175,6 @@ A server folder is not a game folder — keep it separate from a client install.
 clear the quarantine flag:
 
 ```
-xattr -dr com.apple.quarantine YummyLife.app
+xattr -dr com.apple.quarantine YummyLife.app YummyEditor.app
 ```
 EOT

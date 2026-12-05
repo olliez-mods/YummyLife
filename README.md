@@ -149,9 +149,9 @@ Here is where each one lands:
 | `mac game` | `devbuild/YummyLife_dev_mac.app` | `relbuild/YummyLife.app` + `YummyLife_mac.zip` | `YummyLife_<game>_mac.zip` |
 | `linux game` | `devbuild/YummyLife_dev_linux` | `relbuild/YummyLife_linux` | `YummyLife_<game>_linux.zip` |
 | `windows game` | `devbuild/YummyLife_dev_windows.exe` | `relbuild/YummyLife_windows.exe` | `YummyLife_<game>_windows.zip` |
-| `mac editor` | `devbuild/EditOneLife.app` | `relbuild/EditOneLife.app` | — |
-| `linux editor` | `devbuild/EditOneLife` | `relbuild/EditOneLife` | — |
-| `windows editor` | `devbuild/EditOneLife.exe` | `relbuild/EditOneLife.exe` | — |
+| `mac editor` | `devbuild/YummyEditor.app` | `relbuild/YummyEditor.app` + `YummyEditor_mac.zip` | — |
+| `linux editor` | `devbuild/YummyEditor_linux` | `relbuild/YummyEditor_linux` | — |
+| `windows editor` | `devbuild/YummyEditor_windows.exe` | `relbuild/YummyEditor_windows.exe` | — |
 | `mac server` | `devbuild/OneLifeServer_macos` | `relbuild/OneLifeServer_macos` | `YummyLifeServer_<game>_mac.zip` |
 | `linux server` | `devbuild/OneLifeServer_linux` | `relbuild/OneLifeServer_linux` | `YummyLifeServer_<game>_linux.zip` |
 | `windows server` | `devbuild/OneLifeServer_windows.exe` | `relbuild/OneLifeServer_windows.exe` | `YummyLifeServer_<game>_windows.zip` |
@@ -308,15 +308,15 @@ If you don't own the Steam/mac version, the same data folders can be obtained fr
 `language.txt`, `us_english_60.txt`, `wordList.txt` and the two `*.aiff` files from this
 repo's `gameSource/`.
 
-## The OHOL editor
+## YummyEditor
 
-Jason's object/sprite/animation editor builds from this tree too, for all three
-platforms:
+YummyEditor, our version of Jason's object/sprite/animation editor, builds from this
+tree too, for all three platforms:
 
 ```
-./build.sh dev mac editor       # devbuild/EditOneLife.app
-./build.sh dev linux editor     # devbuild/EditOneLife
-./build.sh dev windows editor   # devbuild/EditOneLife.exe
+./build.sh dev mac editor       # devbuild/YummyEditor.app
+./build.sh dev linux editor     # devbuild/YummyEditor_linux
+./build.sh dev windows editor   # devbuild/YummyEditor_windows.exe
 ```
 
 It needs a PNG decoder, which is the one dependency it has over the client — it imports
@@ -324,10 +324,10 @@ sprites from PNG files. The native builds use the system libpng (Homebrew's on m
 `libpng-dev` on Linux); the Windows build has no system copy to use, so `setup-libs.sh`
 fetches the zlib and libpng sources and they are compiled straight into the binary.
 
-It reads its data folders from wherever it sits, so drop it into the game folder next to
-`YummyLife.app`. It also needs the editor-only art in `graphics/` (button icons and so
-on) — those live in `gameSource/graphics/` and may not be in a player install, so copy
-them across if the editor comes up with missing buttons.
+It reads its data folders from wherever it sits, so it goes in the game folder next to
+the game. Releases carry it both inside the complete downloads and as a drop-in file.
+It draws with art in `graphics/`; if an install comes up with missing buttons, copy
+`gameSource/graphics/` across.
 
 See `documentation/EditorAndServerBuildNotes.txt` for what the editor actually does.
 
@@ -386,17 +386,19 @@ const char *yumSubVersion = ".1";   ->   v438.1
 If a release with that tag already exists, the run stops there. So bumping either of
 those two constants is what triggers a release — nothing else to fill in.
 
-The build then produces eighteen assets — for the client and for the server alike, the
-three drop-in binaries plus a complete folder for OHOL and for AHAP on each platform.
-Two scripts assemble the folders, both of which package what `./build.sh rel` left in
-`relbuild/` rather than compiling anything themselves:
+The build then produces twenty-one assets — for the client and for the server alike, the
+three drop-in binaries plus a complete folder for OHOL and for AHAP on each platform,
+and a drop-in YummyEditor per platform. A complete game folder carries the game,
+YummyEditor and the server. Two scripts assemble the folders, both of which package what
+`./build.sh rel` left in `relbuild/` rather than compiling anything themselves:
 
 ```
 ./yummyLifeBuildScripts/makeReleaseFolder.sh v438.1 windows ohol   # a game folder
 ./yummyLifeBuildScripts/makeServerFolder.sh  v438.1 windows ohol   # a server folder
 ```
 
-They are separate scripts because the two folders barely overlap. A server folder is
+The server's own settings and name lists are added to both kinds of folder by
+`addServerFiles.sh`. A server folder is
 about 47MB against the client's ~700MB: it carries `objects`, `categories`,
 `transitions`, `tutorialMaps` and `contentSettings` and none of the sprites, sounds,
 music, ground or graphics — nor animations, which the server links a bank for but which

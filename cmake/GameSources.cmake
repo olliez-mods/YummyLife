@@ -93,7 +93,7 @@ set(CLIENT_SOURCE_FILES
     gameSource/GridPos.cpp
 )
 
-# The editor (EditOneLife) is a second program built from the same tree. This
+# The editor (YummyEditor) is a second program built from the same tree. This
 # list is the LAYER_SOURCE block of gameSource/makeFileListEditor, the upstream
 # recipe, so keep the two in step if that file changes.
 #

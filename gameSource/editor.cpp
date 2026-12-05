@@ -202,12 +202,12 @@ char isNonIntegerScalingAllowed() {
 
 
 const char *getWindowTitle() {
-    return "EDITOR - OneLife";
+    return "YummyEditor";
     }
 
 
 const char *getAppName() {
-    return "EditOneLife";
+    return "YummyEditor";
     }
 
 
@@ -217,8 +217,8 @@ int getAppVersion() {
 
 
 const char *getLinuxAppName() {
-    // no dir-name conflict here because we're using all caps for app name
-    return "EditOneLifeApp";
+    // the binary's name, which relaunching runs
+    return "YummyEditor_linux";
     }
 
 

@@ -87,17 +87,17 @@ if(WIN32)
     )
 
     # EXCLUDE_FROM_ALL like the other editors, so ask for it by name:
-    #     cmake --build <dir> --target EditOneLife_windows
-    add_executable(EditOneLife_windows EXCLUDE_FROM_ALL
+    #     cmake --build <dir> --target YummyEditor_windows
+    add_executable(YummyEditor_windows EXCLUDE_FROM_ALL
         ${EDITOR_SOURCE_FILES} ${MINORGEMS_SOURCE_FILES}
         ${ZLIB_SOURCE_FILES} ${LIBPNG_SOURCE_FILES} icon.rc)
-    target_compile_options(EditOneLife_windows PRIVATE ${CLIENT_COMPILE_OPTIONS})
-    target_include_directories(EditOneLife_windows PRIVATE ${ZLIB_DIR} ${LIBPNG_DIR})
+    target_compile_options(YummyEditor_windows PRIVATE ${CLIENT_COMPILE_OPTIONS})
+    target_include_directories(YummyEditor_windows PRIVATE ${ZLIB_DIR} ${LIBPNG_DIR})
 
     # No ssl/crypto, like the other editors: nothing the editor links reaches
     # CPP-HTTPLib
-    target_link_libraries(EditOneLife_windows opengl32 glu32 mingw32 SDLmain SDL wsock32 winmm ws2_32 shell32)
-    target_link_options(EditOneLife_windows PRIVATE -mwindows -static-libstdc++ -static-libgcc)
+    target_link_libraries(YummyEditor_windows opengl32 glu32 mingw32 SDLmain SDL wsock32 winmm ws2_32 shell32)
+    target_link_options(YummyEditor_windows PRIVATE -mwindows -static-libstdc++ -static-libgcc)
 elseif(APPLE)
     # enable_language(OBJC) needs CMake 3.16; only the mac build requires it
     if(CMAKE_VERSION VERSION_LESS 3.16)
@@ -165,29 +165,29 @@ elseif(APPLE)
 
     # The OHOL editor. EXCLUDE_FROM_ALL keeps it out of the normal build; ask
     # for it by name:
-    #     cmake --build <dir> --target EditOneLife_mac
+    #     cmake --build <dir> --target YummyEditor_mac
     #
     # A bundle rather than a bare binary because the editor looks for its data
     # folders (sprites, objects, animations) in the working directory, and the
     # __mac__ block in gameSDL.cpp only chdirs next to the program when it is
-    # running out of a .app. Drop EditOneLife.app in the game folder like
+    # running out of a .app. Drop YummyEditor.app in the game folder like
     # YummyLife.app and it edits that folder's data.
-    add_executable(EditOneLife_mac MACOSX_BUNDLE EXCLUDE_FROM_ALL
+    add_executable(YummyEditor_mac MACOSX_BUNDLE EXCLUDE_FROM_ALL
         ${EDITOR_SOURCE_FILES} ${MINORGEMS_SOURCE_FILES}
         minorGems/game/platforms/SDL/mac/MenuBarHelper.m)
-    target_compile_options(EditOneLife_mac PRIVATE ${CLIENT_COMPILE_OPTIONS})
+    target_compile_options(YummyEditor_mac PRIVATE ${CLIENT_COMPILE_OPTIONS})
 
-    yummylife_mac_bundle(EditOneLife_mac "EditOneLife")
+    yummylife_mac_bundle(YummyEditor_mac "YummyEditor")
 
-    target_include_directories(EditOneLife_mac PRIVATE ${SDL_INCLUDE_DIR})
-    target_link_libraries(EditOneLife_mac ${SDL_LIBRARY})
-    target_link_libraries(EditOneLife_mac "-framework OpenGL")
+    target_include_directories(YummyEditor_mac PRIVATE ${SDL_INCLUDE_DIR})
+    target_link_libraries(YummyEditor_mac ${SDL_LIBRARY})
+    target_link_libraries(YummyEditor_mac "-framework OpenGL")
 
     # The editor imports sprites from PNG files, so unlike the client it needs a
     # PNG decoder. PNG::PNG pulls zlib in with it. No OpenSSL here: nothing the
     # editor links reaches CPP-HTTPLib.
     find_package(PNG REQUIRED)
-    target_link_libraries(EditOneLife_mac PNG::PNG)
+    target_link_libraries(YummyEditor_mac PNG::PNG)
 
 else()
     add_definitions(-DLINUX -DCPPHTTPLIB_OPENSSL_SUPPORT)
@@ -218,19 +218,19 @@ else()
     # from the game folder.
     #
     # EXCLUDE_FROM_ALL like the mac editor, so ask for it by name:
-    #     cmake --build <dir> --target EditOneLife_linux
-    add_executable(EditOneLife_linux EXCLUDE_FROM_ALL
+    #     cmake --build <dir> --target YummyEditor_linux
+    add_executable(YummyEditor_linux EXCLUDE_FROM_ALL
         ${EDITOR_SOURCE_FILES} ${MINORGEMS_SOURCE_FILES})
-    target_compile_options(EditOneLife_linux PRIVATE ${CLIENT_COMPILE_OPTIONS})
+    target_compile_options(YummyEditor_linux PRIVATE ${CLIENT_COMPILE_OPTIONS})
 
-    target_include_directories(EditOneLife_linux PRIVATE ${SDL_INCLUDE_DIR})
-    target_link_libraries(EditOneLife_linux ${SDL_LIBRARY} ${OPENGL_LIBRARIES})
+    target_include_directories(YummyEditor_linux PRIVATE ${SDL_INCLUDE_DIR})
+    target_link_libraries(YummyEditor_linux ${SDL_LIBRARY} ${OPENGL_LIBRARIES})
 
     # The editor imports sprites from PNG files, so unlike the client it needs a
     # PNG decoder. PNG::PNG pulls zlib in with it. No OpenSSL here: nothing the
     # editor links reaches CPP-HTTPLib.
     find_package(PNG REQUIRED)
-    target_link_libraries(EditOneLife_linux PNG::PNG)
+    target_link_libraries(YummyEditor_linux PNG::PNG)
 endif()
 
 # The headless game server. Built for all three platforms from the same tree.

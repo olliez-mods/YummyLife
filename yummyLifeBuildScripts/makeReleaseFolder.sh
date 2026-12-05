@@ -2,12 +2,12 @@
 set -e
 
 # Builds a complete, ready-to-play game folder for one platform and one game
-# (OHOL or AHAP) and zips it.
+# (OHOL or AHAP), with the server and YummyEditor alongside, and zips it.
 #
 #   ./yummyLifeBuildScripts/makeReleaseFolder.sh v438.1 windows ohol
 #
-# This does NOT compile anything -- run './build.sh release <target>' first and
-# this packages what it left in relbuild/.
+# This does NOT compile anything -- run './build.sh release <os> game editor
+# server' first and this packages what it left in relbuild/.
 #
 # The game data is not in this repo, it comes from Jason's data repos, which the
 # release workflow checks out into dataRepos/ (see .github/workflows/release.yml).
@@ -43,11 +43,21 @@ case "$GAME" in
 esac
 
 case "$PLATFORM" in
-  linux)   BUILT=relbuild/YummyLife_linux       ; BUILD_CMD="./build.sh release linux game"   ;;
-  windows) BUILT=relbuild/YummyLife_windows.exe ; BUILD_CMD="./build.sh release windows game" ;;
-  mac)     BUILT=relbuild/YummyLife.app         ; BUILD_CMD="./build.sh release mac game"     ;;
+  linux)
+    BUILT=relbuild/YummyLife_linux
+    EDITOR=relbuild/YummyEditor_linux
+    SERVER=relbuild/OneLifeServer_linux ;;
+  windows)
+    BUILT=relbuild/YummyLife_windows.exe
+    EDITOR=relbuild/YummyEditor_windows.exe
+    SERVER=relbuild/OneLifeServer_windows.exe ;;
+  mac)
+    BUILT=relbuild/YummyLife.app
+    EDITOR=relbuild/YummyEditor.app
+    SERVER=relbuild/OneLifeServer_macos ;;
   *) echo "$0: unknown platform '$PLATFORM' (expected linux, windows or mac)" >&2; exit 1 ;;
 esac
+BUILD_CMD="./build.sh release $PLATFORM game editor server"
 
 # Printed whenever the data checkout is missing or unusable
 dataCheckoutHint() {
@@ -75,11 +85,13 @@ fi
 
 # Up front, so a missing build fails immediately rather than after several
 # minutes of copying game data into a folder that can never be finished
-if [ ! -e "$BUILT" ]; then
-  echo "$0: no $PLATFORM build at $BUILT -- this script packages, it does not compile" >&2
-  echo "  $BUILD_CMD" >&2
-  exit 1
-fi
+for built in "$BUILT" "$EDITOR" "$SERVER"; do
+  if [ ! -e "$built" ]; then
+    echo "$0: no $PLATFORM build at $built -- this script packages, it does not compile" >&2
+    echo "  $BUILD_CMD" >&2
+    exit 1
+  fi
+done
 
 if [ "$PLATFORM" = windows ] && [ ! -f SDL-1.2.15/bin/SDL.dll ]; then
   # Linux/Docker only: on macOS setup-libs.sh gets SDL from Homebrew, no DLL
@@ -127,7 +139,7 @@ cp no_copyright.txt         "$FOLDER/"
 
 ##### Game data, from the data repo
 
-for d in sprites objects categories transitions animations music sounds ground contentSettings; do
+for d in sprites objects categories transitions animations music sounds ground contentSettings tutorialMaps; do
   if [ ! -d "$DATA_DIR/$d" ]; then
     echo "$0: $DATA_DIR/$d is missing, so the data checkout is incomplete" >&2
     dataCheckoutHint
@@ -145,6 +157,9 @@ cp "$DATA_DIR/dataVersionNumber.txt" "$FOLDER/"
 if [ "$GAME" = ahap ]; then
   echo 1 > "$FOLDER/isAHAP.txt"
 fi
+
+# serverSettings/ and the server's name lists, so the server runs from here too
+bash yummyLifeBuildScripts/addServerFiles.sh "$FOLDER"
 
 # Never ship a developer's credentials lol
 rm -f "$FOLDER/settings/email.ini" "$FOLDER/settings/accountKey.ini"
@@ -164,24 +179,15 @@ fi
 
 ##### Platform payload
 
-case "$PLATFORM" in
+# -R because the mac game and editor are .app bundles
+cp -R "$BUILT" "$EDITOR" "$FOLDER/"
+cp "$SERVER" "$FOLDER/"
 
-  linux)
-    cp "$BUILT" "$FOLDER/"
-    ;;
-
-  windows)
-    cp "$BUILT" "$FOLDER/"
-    # The exe links SDL through an import library, so the DLL has to travel with
-    # it
-    cp SDL-1.2.15/bin/SDL.dll "$FOLDER/"
-    ;;
-
-  mac)
-    cp -R "$BUILT" "$FOLDER/"
-    ;;
-
-esac
+if [ "$PLATFORM" = windows ]; then
+  # The exes link SDL through an import library, so the DLL has to travel with
+  # them
+  cp SDL-1.2.15/bin/SDL.dll "$FOLDER/"
+fi
 
 
 ##### Archive

@@ -141,9 +141,9 @@ resolve() {
     linux:game)      cmake_target=YummyLife_linux;     cmake_output=YummyLife_linux;         final_name=$name_game_linux;          bundle_exe="" ;;
     windows:game)    cmake_target=YummyLife_windows;   cmake_output=YummyLife_windows.exe;   final_name=$name_game_windows;        bundle_exe="" ;;
 
-    mac:editor)      cmake_target=EditOneLife_mac;     cmake_output=EditOneLife.app;         final_name=EditOneLife.app;           bundle_exe=EditOneLife ;;
-    linux:editor)    cmake_target=EditOneLife_linux;   cmake_output=EditOneLife_linux;       final_name=EditOneLife;               bundle_exe="" ;;
-    windows:editor)  cmake_target=EditOneLife_windows; cmake_output=EditOneLife_windows.exe; final_name=EditOneLife.exe;           bundle_exe="" ;;
+    mac:editor)      cmake_target=YummyEditor_mac;     cmake_output=YummyEditor.app;         final_name=YummyEditor.app;           bundle_exe=YummyEditor ;;
+    linux:editor)    cmake_target=YummyEditor_linux;   cmake_output=YummyEditor_linux;       final_name=YummyEditor_linux;         bundle_exe="" ;;
+    windows:editor)  cmake_target=YummyEditor_windows; cmake_output=YummyEditor_windows.exe; final_name=YummyEditor_windows.exe;   bundle_exe="" ;;
 
     mac:server)      cmake_target=OneLifeServer;       cmake_output=OneLifeServer;           final_name=OneLifeServer_macos;       bundle_exe="" ;;
     linux:server)    cmake_target=OneLifeServer;       cmake_output=OneLifeServer;           final_name=OneLifeServer_linux;       bundle_exe="" ;;
@@ -212,11 +212,11 @@ for os in "${os_list[@]}"; do
     rm -rf "${outdir:?}/${final_name:?}"
     mv "$build_dir/$cmake_output" "$outdir/$final_name"
 
-    if [ "$os" = mac ] && [ "$target" = game ] && [ "$mode" = release ]; then
+    if [ "$os" = mac ] && [ "$target" != server ] && [ "$mode" = release ]; then
       # A .app is a directory, so it has to be zipped to be a release asset.
       # ditto keeps the bundle's symlinks and signature intact, plain zip does not.
       echo Zipping "$final_name"
-      ditto -c -k --sequesterRsrc --keepParent "$outdir/$final_name" "$outdir/YummyLife_mac.zip"
+      ditto -c -k --sequesterRsrc --keepParent "$outdir/$final_name" "$outdir/${final_name%.app}_mac.zip"
     fi
   done
 done
