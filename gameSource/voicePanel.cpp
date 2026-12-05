@@ -1,11 +1,13 @@
 #include "voicePanel.h"
 
 #include "voiceChat.h"
+#include "voiceAudio.h"
 #include "hetuwmod.h"
 #include "hetuwFont.h"
 
 #include <algorithm>
 #include <functional>
+#include <math.h>
 #include <time.h>
 #include <vector>
 
@@ -27,12 +29,15 @@ static const double HEIGHT = 560;
 static const double ROW = 32;
 static const int ROWS = 10;
 static const int SERVER_PAGE = 50;           // must be a multiple of ROWS
+static const int MIC_ROWS = 6;
+static const int VOLUME_STEP = 10;
 static const double LOOK_SECONDS = 1;        // how often to see who is around
 static const double HEARD_REFRESH = 10;
+static const double NEARBY_REFRESH = 20;
 static const double MESSAGE_SECONDS = 6;
 
-enum Tab { NEARBY, HEARD, LISTS, ME, TAB_COUNT };
-static const char *TAB_NAMES[TAB_COUNT] = { "Nearby", "Heard", "My lists", "Me" };
+enum Tab { NEARBY, HEARD, LISTS, AUDIO, ME, TAB_COUNT };
+static const char *TAB_NAMES[TAB_COUNT] = { "Nearby", "Heard", "My lists", "Audio", "Me" };
 static const char *LIST_NAMES[3] = { "vouches", "reports", "mutes" };
 static const char *LIST_TITLES[3] = { "Vouches", "Reports", "Mutes" };
 
@@ -48,6 +53,7 @@ static int list = 0;
 static int page = 0;
 static std::vector<VoiceChat::Person> people; // in sight, for the Nearby tab
 static double lookedAt = 0;
+static std::vector<std::string> mics;        // for the Audio tab
 static double requestedAt = 0;
 
 static json status;                          // null until the server sends it
@@ -121,6 +127,9 @@ static void reload() {
     if( tab == NEARBY ) {
         look();
         }
+    if( tab == AUDIO ) {
+        mics = VoiceAudio::microphones();
+        }
     request();
     }
 
@@ -133,14 +142,19 @@ static void showTab( Tab inTab ) {
     }
 
 
+static int rowsPerPage() {
+    return tab == AUDIO ? MIC_ROWS : ROWS;
+    }
+
+
 static void turnPage( int inDirection ) {
-    int last = std::max( 0, ( total - 1 ) / ROWS );
+    int last = std::max( 0, ( total - 1 ) / rowsPerPage() );
     int wanted = std::max( 0, std::min( last, page + inDirection ) );
     if( wanted == page ) {
         return;
         }
     page = wanted;
-    if( tab != NEARBY && ( page * ROWS < itemsOffset || page * ROWS >= itemsOffset + SERVER_PAGE ) ) {
+    if( ( tab == HEARD || tab == LISTS ) && ( page * ROWS < itemsOffset || page * ROWS >= itemsOffset + SERVER_PAGE ) ) {
         loaded = false;
         request();
         }
@@ -365,9 +379,9 @@ static std::string agoText( const json &inItem ) {
     }
 
 
-static std::string fitted( const std::string &inText, double inWidth ) {
+static std::string fitted( const std::string &inText, double inWidth, size_t inMost = 32 ) {
     // wide letters would run into the next column
-    std::string out = inText.substr( 0, 32 );
+    std::string out = inText.substr( 0, inMost );
     while( out.size() > 1 && HetuwMod::customFont->measureString( out.c_str() ) > inWidth * unit ) {
         out.erase( out.size() - 1 );
         }
@@ -436,7 +450,7 @@ static void drawRow( const json &inItem, double inY, const std::string &inCharac
 
 
 static void drawPages() {
-    int pages = ( total + ROWS - 1 ) / ROWS;
+    int pages = ( total + rowsPerPage() - 1 ) / rowsPerPage();
     if( pages > 1 ) {
         char line[64];
         snprintf( line, sizeof( line ), "page %d / %d", page + 1, pages );
@@ -498,7 +512,83 @@ static void drawRows( double inTop ) {
     }
 
 
+static void drawMeter( double inY ) {
+    const double LEFT = 250, LENGTH = 500;
+    const double GOOD = 0.6, LOUD = 0.95;    // of a 60 dB scale
+    double level = VoiceAudio::microphoneLevel() / 32767.0;
+    double fill = level > 0 ? std::max( 0.0, std::min( 1.0, 1 + log10( level ) / 3 ) ) : 0;
+
+    setDrawColor( 0.15f, 0.15f, 0.18f, 1 );
+    box( LEFT, inY - 10, LENGTH, 20 );
+    // where normal speech should land
+    setDrawColor( 0.12f, 0.28f, 0.14f, 1 );
+    box( LEFT + LENGTH * GOOD, inY - 10, LENGTH * ( LOUD - GOOD ), 20 );
+
+    if( fill > LOUD ) setDrawColor( 0.95f, 0.35f, 0.3f, 1 );
+    else if( fill > GOOD ) setDrawColor( 0.35f, 0.9f, 0.4f, 1 );
+    else setDrawColor( 0.55f, 0.65f, 0.8f, 1 );
+    box( LEFT, inY - 6, LENGTH * fill, 12 );
+    setDrawColor( 1, 1, 1, 1 );
+    }
+
+
+static void drawAudio() {
+    char line[64];
+    int percent = VoiceAudio::volume();
+    snprintf( line, sizeof( line ), "Voice volume: %d%%", percent );
+    text( line, 30, 140 );
+    button( "-", 330, 140, 40, [percent]() { VoiceAudio::setVolume( percent - VOLUME_STEP ); } );
+    button( "+", 380, 140, 40, [percent]() { VoiceAudio::setVolume( percent + VOLUME_STEP ); } );
+
+    text( "Mic level:", 30, 190 );
+    if( VoiceAudio::hasMicrophone() ) {
+        drawMeter( 190 );
+        setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
+        text( "Speaking normally should reach the green. Nothing is sent unless you talk.",
+              30, 222 );
+        setDrawColor( 1, 1, 1, 1 );
+        }
+    else {
+        setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
+        text( VoiceChat::isOnline() ? "No microphone could be opened" : "Shown once voice is connected",
+              250, 190 );
+        setDrawColor( 1, 1, 1, 1 );
+        }
+
+    text( "Microphone:", 30, 262 );
+    button( "Refresh", 770, 262, 120, []() { mics = VoiceAudio::microphones(); } );
+    std::string chosen = VoiceAudio::microphone();
+    total = (int)mics.size() + 1;
+    page = std::min( page, ( total - 1 ) / MIC_ROWS );
+    bool found = chosen.empty();
+    for( size_t i = 0; i < mics.size(); i++ ) {
+        found = found || mics[i] == chosen;
+        }
+    for( int i = 0; i < MIC_ROWS && page * MIC_ROWS + i < total; i++ ) {
+        int index = page * MIC_ROWS + i;
+        std::string name = index == 0 ? "" : mics[index - 1];
+        double y = 300 + i * ( ROW + 2 );
+        bool inUse = name == chosen;
+        button( inUse ? "In use" : "Use", 30, y, 100,
+                [name]() { VoiceAudio::setMicrophone( name ); }, inUse );
+        setDrawColor( 1, 1, 1, 1 );
+        text( index == 0 ? "System default" : fitted( plain( name ), 740, 70 ), 150, y );
+        }
+    if( !found ) {
+        setDrawColor( 1, 0.6f, 0.3f, 1 );
+        text( "Your chosen mic is missing, using the default.", 30, HEIGHT - 56 );
+        setDrawColor( 1, 1, 1, 1 );
+        }
+    drawPages();
+    }
+
+
 static void drawBody() {
+    // usable before voice is on or connected
+    if( tab == AUDIO ) {
+        drawAudio();
+        return;
+        }
     if( !VoiceChat::isOn() ) {
         text( "Turn voice on to use this panel.", 30, 140 );
         return;
@@ -553,8 +643,8 @@ void draw() {
         request();
         }
     else if( VoiceChat::isOnline() && showsRows()
-             && now - requestedAt > ( loaded ? HEARD_REFRESH : 3 )
-             && ( tab == HEARD || !loaded ) ) {
+             && now - requestedAt > ( !loaded ? 3 : tab == NEARBY ? NEARBY_REFRESH : HEARD_REFRESH )
+             && ( tab == HEARD || tab == NEARBY || !loaded ) ) {
         request();
         }
 

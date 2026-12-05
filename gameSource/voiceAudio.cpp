@@ -12,6 +12,7 @@
 #include <mutex>
 #include <string>
 
+#include "minorGems/util/SettingsManager.h"
 #include "minorGems/util/log/AppLog.h"
 
 namespace VoiceAudio {
@@ -59,6 +60,7 @@ static const int MAX_CONCEALED = 3;
 static const int FORGET_AFTER = SAMPLE_RATE * 30;
 static const int MAX_MIX = 4800;
 static const int SPEAKING_HOLD = SAMPLE_RATE / 5; // rides over short gaps
+static const int MAX_VOLUME = 200;
 
 struct Gain {
     float left = 0;
@@ -84,6 +86,11 @@ static PacketSink sink = NULL;
 static std::atomic<bool> talking( false );
 static std::atomic<long> sentCount( 0 );
 static bool wasTalking = false;               // capture thread only
+static std::atomic<int> volumePercent( 100 );
+static std::atomic<int> micLevel( 0 );
+static std::string wantedMic;                 // empty for the system default
+static ma_context context;                    // for listing and picking devices
+static bool contextReady = false;
 static std::mutex speakerLock;
 static std::map<uint32_t, Speaker> speakers;  // guarded by speakerLock
 static std::map<uint32_t, Gain> gains;        // guarded by speakerLock
@@ -149,6 +156,16 @@ static void loopbackPacket( const unsigned char *inData, int inLength ) {
 
 
 static void processCapture( const opus_int16 *inSamples, int inCount ) {
+    // for the level meter, falling off slowly enough to be seen
+    int loudest = (int)( micLevel * 0.9 );
+    for( int i = 0; i < inCount; i++ ) {
+        int level = abs( (int)inSamples[i] );
+        if( level > loudest ) {
+            loudest = level;
+            }
+        }
+    micLevel = loudest;
+
     if( voiceOpen ) {
         bool now = talking;
         if( now && !wasTalking ) {
@@ -268,8 +285,9 @@ static void mixSpeakers( opus_int16 *outSamples, int inCount ) {
             }
         }
 
+    float master = volumePercent / 100.0f;
     for( int i = 0; i < inCount * 2; i++ ) {
-        float value = mix[i];
+        float value = mix[i] * master;
         outSamples[i] = (opus_int16)( value > 32767 ? 32767 : value < -32768 ? -32768 : value );
         }
     }
@@ -389,11 +407,13 @@ static bool openCodec() {
     }
 
 
-static bool openDevice( ma_device &outDevice, ma_device_type inType, ma_device_data_proc inCallback ) {
+static bool openDevice( ma_device &outDevice, ma_device_type inType, ma_device_data_proc inCallback,
+                        const ma_device_id *inID = NULL ) {
     ma_device_config config = ma_device_config_init( inType );
     config.sampleRate = SAMPLE_RATE;
     config.capture.format = ma_format_s16;
     config.capture.channels = 1;
+    config.capture.pDeviceID = inID;
     config.playback.format = ma_format_s16;
     // voice chat places people left and right
     config.playback.channels = voiceOpen ? 2 : 1;
@@ -402,7 +422,8 @@ static bool openDevice( ma_device &outDevice, ma_device_type inType, ma_device_d
 
     const char *name = ( inType == ma_device_type_capture ) ? "microphone" : "playback";
 
-    ma_result result = ma_device_init( NULL, &config, &outDevice );
+    // an ID only means something to the context it came from
+    ma_result result = ma_device_init( inID != NULL ? &context : NULL, &config, &outDevice );
     if( result != MA_SUCCESS ) {
         AppLog::errorF( "Voice: could not open %s: %s", name, ma_result_description( result ) );
         return false;
@@ -422,7 +443,106 @@ static bool openDevice( ma_device &outDevice, ma_device_type inType, ma_device_d
     }
 
 
+// the microphones and their IDs, false if they could not be listed
+static bool listMicrophones( ma_device_info *&outDevices, ma_uint32 &outCount ) {
+    if( !contextReady ) {
+        contextReady = ma_context_init( NULL, 0, NULL, &context ) == MA_SUCCESS;
+        }
+    return contextReady
+        && ma_context_get_devices( &context, NULL, NULL, &outDevices, &outCount ) == MA_SUCCESS;
+    }
+
+
+// the chosen microphone, or the system default if it is missing or fails
+static bool openMicrophone() {
+    micLevel = 0;
+    if( !wantedMic.empty() ) {
+        ma_device_info *devices;
+        ma_uint32 count;
+        if( listMicrophones( devices, count ) ) {
+            for( ma_uint32 i = 0; i < count; i++ ) {
+                if( wantedMic != devices[i].name ) {
+                    continue;
+                    }
+                ma_device_id id = devices[i].id;
+                if( openDevice( captureDevice, ma_device_type_capture, captureCallback, &id ) ) {
+                    return true;
+                    }
+                break;
+                }
+            }
+        AppLog::infoF( "Voice: '%s' is not usable, using the default microphone",
+                       wantedMic.c_str() );
+        }
+    return openDevice( captureDevice, ma_device_type_capture, captureCallback );
+    }
+
+
+std::vector<std::string> microphones() {
+    std::vector<std::string> names;
+    ma_device_info *devices;
+    ma_uint32 count;
+    if( listMicrophones( devices, count ) ) {
+        for( ma_uint32 i = 0; i < count; i++ ) {
+            names.push_back( devices[i].name );
+            }
+        }
+    return names;
+    }
+
+
+void setMicrophone( const std::string &inName ) {
+    wantedMic = inName;
+    SettingsManager::setSetting( "yumVoiceMic", wantedMic.c_str() );
+    if( !voiceOpen ) {
+        return;
+        }
+    if( captureOpen ) {
+        ma_device_uninit( &captureDevice );
+        captureOpen = false;
+        }
+    // the capture thread is gone until the next one opens
+    captureFill = 0;
+    wasTalking = false;
+    captureOpen = openMicrophone();
+    }
+
+
+std::string microphone() {
+    return wantedMic;
+    }
+
+
+int microphoneLevel() {
+    return captureOpen ? (int)micLevel : 0;
+    }
+
+
+void setVolume( int inPercent ) {
+    volumePercent = inPercent < 0 ? 0 : inPercent > MAX_VOLUME ? MAX_VOLUME : inPercent;
+    SettingsManager::setSetting( "yumVoiceVolume", (int)volumePercent );
+    }
+
+
+int volume() {
+    return volumePercent;
+    }
+
+
+static void loadSettings() {
+    int percent = SettingsManager::getIntSetting( "yumVoiceVolume", 100 );
+    volumePercent = percent < 0 ? 0 : percent > MAX_VOLUME ? MAX_VOLUME : percent;
+    char *name = SettingsManager::getStringSetting( "yumVoiceMic" );
+    if( name != NULL ) {
+        wantedMic = name;
+        delete [] name;
+        wantedMic.erase( wantedMic.find_last_not_of( " \r\n\t" ) + 1 );
+        }
+    }
+
+
 void init() {
+    loadSettings();
     if( !loopbackTest || encoder != NULL ) {
         return;
         }
@@ -465,7 +585,7 @@ bool open( PacketSink inSink ) {
         close();
         return false;
         }
-    captureOpen = openDevice( captureDevice, ma_device_type_capture, captureCallback );
+    captureOpen = openMicrophone();
     return true;
     }
 
@@ -528,6 +648,11 @@ void shutdown() {
         voiceOpen = false;
         }
     talking = false;
+    micLevel = 0;
+    if( contextReady ) {
+        ma_context_uninit( &context );
+        contextReady = false;
+        }
     }
 
 }

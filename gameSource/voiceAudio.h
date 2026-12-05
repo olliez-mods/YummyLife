@@ -2,11 +2,13 @@
 #define VOICEAUDIO_INCLUDED
 
 #include <stdint.h>
+#include <string>
+#include <vector>
 
 namespace VoiceAudio {
     extern bool loopbackTest;
 
-    // does nothing unless loopbackTest is set
+    // loads the saved settings; opens nothing unless loopbackTest is set
     void init();
     void shutdown();
 
@@ -17,6 +19,18 @@ namespace VoiceAudio {
     void close();
     bool isOpen();
     bool hasMicrophone();
+
+    // names of the microphones plugged in
+    std::vector<std::string> microphones();
+    // empty for the system default; saved, and switches over if open
+    void setMicrophone( const std::string &inName );
+    std::string microphone();
+    // how loud the microphone is right now, 0 to 32767
+    int microphoneLevel();
+
+    // how loud other players are, in percent; saved
+    void setVolume( int inPercent );
+    int volume();
 
     // push-to-talk: the microphone is only encoded while this is on
     void setTalking( bool inTalking );
