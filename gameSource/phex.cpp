@@ -14,6 +14,7 @@
 #include "yummyGPS.h"
 #include "yummyLife.h"
 #include "fitnessScore.h"
+#include "voiceChat.h"
 
 #define ALWAYS_RECONNECT_PHEX_ON_BIRTH true
 
@@ -80,6 +81,7 @@ double Phex::butHeight = 0.04;
 double Phex::butBorderSize = 0.004;
 std::vector<Phex::Button*> Phex::buttons;
 Phex::Button Phex::butPhex;
+Phex::Button Phex::butVoice;
 Phex::Button Phex::butTurnOff;
 Phex::Button Phex::butMinimize;
 Phex::Button Phex::butMaximize;
@@ -484,6 +486,21 @@ void Phex::initButtons() {
 	butPhex.visible = false;
 	buttons.push_back(&butPhex);
 
+	butVoice.init("VC", &onClickVoice);
+	setButtonStyle(&butVoice);
+	double butVoiceStep = butPhexWidth + butPhexPaddingX;
+	if (HetuwMod::phexOnLeft()) {
+		butVoice.setPosition(butPhexPaddingX + butVoiceStep, butPhexPaddingY);
+	} else {
+		butVoice.setPosition(1.0-butPhexWidth-butPhexPaddingX-butVoiceStep, butPhexPaddingY);
+	}
+	butVoice.setWidth(butPhexWidth);
+	butVoice.setHeight(butPhexHeight);
+	butVoice.text.scale = 1.2;
+	butVoice.setDrawData();
+	butVoice.visible = false;
+	buttons.push_back(&butVoice);
+
 	butTurnOff.init(HetuwMod::phexStartOffline ? "Turn On" : "Turn Off", &onClickTurnOff);
 	setButtonStyle(&butTurnOff);
 	butTurnOff.setPosition(recBckgr[0], recBckgr[3]-butHeight);
@@ -588,6 +605,12 @@ void Phex::initServerCommands() {
 	serverCommands["APPLY_EMOTE"].minWords = 2;
 	serverCommands["SEND_WORLD_BLOB"].func = serverCmdSEND_WORLD_BLOB;
 	serverCommands["SEND_WORLD_BLOB"].minWords = 2;
+
+	// YummyLife: v14
+	serverCommands["VOICE_TOKEN"].func = serverCmdVOICE_TOKEN;
+	serverCommands["VOICE_TOKEN"].minWords = 4;
+	serverCommands["VOICE_DENIED"].func = serverCmdVOICE_DENIED;
+	serverCommands["VOICE_DENIED"].minWords = 2;
 
 	// YummyLife: v13
 	serverCommands["URL_OPEN_PRE"].func = serverCmdURL_OPEN_PRE;
@@ -2048,6 +2071,7 @@ void Phex::draw() {
 	if(sendCurseNamesActive && intervalSendCurseNames.step()) sendNewCurseNames();
 	if (sendAllPlayerPosActive && intervalSendAllPlayerPos.step()) sendAllNewPlayerPositions();
 
+	butVoice.visible = false;
 	if (isMinimized) drawMinimized();
 	else drawNormal();
 }
@@ -2095,6 +2119,7 @@ void Phex::drawMinimized() {
 	if (chatTop <= 0 && !bDrawRecInput) {
 		butPhex.visible = true;
 		butPhex.draw();
+		drawVoiceButton();
 		return;
 	}
 	butPhex.visible = false;
@@ -2221,6 +2246,46 @@ void Phex::onConnectionStatusChanged(TCPConnection::statusType status) {
 	mainFont->hetuwMaxXActive = true;
 }
 
+void Phex::drawVoiceButton() {
+	static const float colors[][4] = {
+		{0.35f, 0.35f, 0.35f, 0.6f}, // off
+		{0.3f, 0.3f, 0.0f, 0.6f},    // connecting
+		{0.0f, 0.6f, 0.0f, 0.6f},    // ready
+		{0.1f, 0.7f, 1.0f, 0.9f},    // talking
+		{0.8f, 0.4f, 0.0f, 0.7f},    // no access yet
+		{0.6f, 0.0f, 0.0f, 0.6f},    // problem
+	};
+	setArray(butVoice.colorBckgr, colors[VoiceChat::indicator()], 4);
+	butVoice.visible = true;
+	butVoice.draw();
+}
+
+void Phex::onClickVoice() {
+	VoiceChat::toggle();
+}
+
+bool Phex::isReadyForVoice() {
+	return HetuwMod::phexIsEnabled && !bSendFakeLife
+		&& tcp.status == TCPConnection::ONLINE && !channelName.empty();
+}
+
+void Phex::requestVoiceToken(const std::string &secretHash) {
+	tcp.send("VOICE_TOKEN " + secretHash);
+}
+
+// VOICE_TOKEN <token> <host> <port>
+void Phex::serverCmdVOICE_TOKEN(std::vector<std::string> input) {
+	int port = atoi(input[3].c_str());
+	if (port > 0 && port < 65536) VoiceChat::onToken(input[1], input[2], port);
+}
+
+// VOICE_DENIED <code> <explanation...>
+void Phex::serverCmdVOICE_DENIED(std::vector<std::string> input) {
+	std::string text;
+	for (size_t i = 2; i < input.size(); i++) text += (i > 2 ? " " : "") + input[i];
+	VoiceChat::onDenied(input[1], text);
+}
+
 void Phex::onClickPhex() {
 	onUpdateFocus(true);
 }
@@ -2286,6 +2351,7 @@ bool Phex::onMouseDown(float x, float y) {
 	if (!HetuwMod::phexIsEnabled) return false;
 	if (HetuwMod::livingLifePage->hetuwIsAutoClick()) return false;
 	HetuwMod::pointFromMapToPercentCoords(x, y);
+	if (butVoice.onMouseDown(x, y)) return true;
 	if (!HetuwMod::pointIsInsideRec(recBckgr, x, y)) {
 		onUpdateFocus(false);
 		return false;
@@ -2303,6 +2369,7 @@ bool Phex::onMouseDown(float x, float y) {
 bool Phex::isPointOverPanel(float x, float y) {
 	if (!HetuwMod::phexIsEnabled) return false;
 	HetuwMod::pointFromMapToPercentCoords(x, y);
+	if (butVoice.visible && HetuwMod::pointIsInsideRec(butVoice.rec, x, y)) return true;
 	if (!HetuwMod::pointIsInsideRec(recBckgr, x, y)) return false;
 	return !butPhex.visible;
 }

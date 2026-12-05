@@ -20,6 +20,8 @@ set(CLIENT_SOURCE_FILES
     gameSource/yumConfig.cpp
     gameSource/yumRebirthComponent.cpp
     gameSource/voiceAudio.cpp
+    gameSource/voiceChat.cpp
+    gameSource/voiceNet.cpp
     gameSource/game.cpp
     gameSource/spriteBank.cpp
     gameSource/objectBank.cpp

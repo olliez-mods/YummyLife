@@ -316,6 +316,7 @@ public:
 	static unsigned char charKey_ConfirmExit;
 
 	static unsigned char charKey_PrintOholCurseProfile;
+	static unsigned char charKey_VoiceTalk;
 
 	static bool isCharKey( unsigned char c, unsigned char charKey );
 

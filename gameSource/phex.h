@@ -2,7 +2,7 @@
 #define PHEX_H
 
 // YummyLife: Phex version 8 is PhexPlus
-#define PHEX_VERSION 13
+#define PHEX_VERSION 14
 #define PHEX_CHAR_END 4
 #define PHEX_MAX_INPUT_STR_LENGTH 254
 
@@ -349,6 +349,9 @@ public:
 	static double butBorderSize;
 	static std::vector<Button*> buttons;
 	static Button butPhex;
+	static Button butVoice;
+	static void drawVoiceButton();
+	static void onClickVoice();
 	static Button butTurnOff;
 	static Button butMinimize;
 	static Button butMaximize;
@@ -424,6 +427,8 @@ public:
 	static void serverCmdTEXT_COPY(std::vector<std::string> input);
 	static void serverCmdAPPLY_EMOTE(std::vector<std::string> input);
 	static void serverCmdSEND_WORLD_BLOB(std::vector<std::string> input);
+	static void serverCmdVOICE_TOKEN(std::vector<std::string> input);
+	static void serverCmdVOICE_DENIED(std::vector<std::string> input);
 	// Phex v13...
 	static void serverCmdURL_OPEN_PRE(std::vector<std::string> input);
 	static void serverCmdSET_GPS(std::vector<std::string> input);
@@ -475,6 +480,10 @@ public:
 	static void sendFirstMessage();
 	static void joinChannel(std::string inChannelName);
 	static void sendServerLife(int life);
+
+	// in a channel with our real life ID, which voice tokens need
+	static bool isReadyForVoice();
+	static void requestVoiceToken(const std::string &secretHash);
 
 	static void setInputRecDrawData();
 	static void drawInputRec();

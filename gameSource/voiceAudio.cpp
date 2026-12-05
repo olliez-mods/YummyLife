@@ -6,6 +6,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <atomic>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <string>
+
 #include "minorGems/util/log/AppLog.h"
 
 namespace VoiceAudio {
@@ -45,6 +51,42 @@ static int peakLevel = 0;
 
 // playback thread only
 static bool playbackPrimed = false;
+
+// voice chat
+static const int PRIME_FRAMES = 3;           // held back to ride out jitter
+static const int MAX_WAITING_FRAMES = 15;
+static const int MAX_CONCEALED = 3;
+static const int FORGET_AFTER = SAMPLE_RATE * 30;
+static const int MAX_MIX = 4800;
+static const int SPEAKING_HOLD = SAMPLE_RATE / 5; // rides over short gaps
+
+struct Gain {
+    float left = 0;
+    float right = 0;
+};
+
+struct Speaker {
+    OpusDecoder *decoder = NULL;
+    std::map<uint64_t, std::string> waiting;  // by sequence
+    bool playing = false;
+    bool any = false;
+    uint64_t last = 0;
+    opus_int16 pcm[FRAME_SAMPLES];
+    int position = 0;
+    int length = 0;
+    int waited = 0;
+    int idle = 0;
+    Gain applied;                             // eases toward the wanted gain
+};
+
+static std::atomic<bool> voiceOpen( false );
+static PacketSink sink = NULL;
+static std::atomic<bool> talking( false );
+static std::atomic<long> sentCount( 0 );
+static bool wasTalking = false;               // capture thread only
+static std::mutex speakerLock;
+static std::map<uint32_t, Speaker> speakers;  // guarded by speakerLock
+static std::map<uint32_t, Gain> gains;        // guarded by speakerLock
 
 
 static void pushPlayback( const opus_int16 *inSamples, int inCount ) {
@@ -107,6 +149,16 @@ static void loopbackPacket( const unsigned char *inData, int inLength ) {
 
 
 static void processCapture( const opus_int16 *inSamples, int inCount ) {
+    if( voiceOpen ) {
+        bool now = talking;
+        if( now && !wasTalking ) {
+            captureFill = 0;
+            }
+        wasTalking = now;
+        if( !now ) {
+            return;
+            }
+        }
     for( int i = 0; i < inCount; i++ ) {
         int level = abs( (int)inSamples[i] );
         if( level > peakLevel ) {
@@ -121,10 +173,170 @@ static void processCapture( const opus_int16 *inSamples, int inCount ) {
             if( length > 0 ) {
                 framesEncoded++;
                 bytesEncoded += length;
-                loopbackPacket( packet, length );
+                if( voiceOpen ) {
+                    sentCount++;
+                    sink( packet, length );
+                    }
+                else {
+                    loopbackPacket( packet, length );
+                    }
                 }
             }
         }
+    }
+
+
+// decodes the speaker's next frame, false if there is nothing to play yet
+static bool nextFrame( Speaker &s, int inWanted ) {
+    if( !s.playing ) {
+        if( s.waiting.empty() ) {
+            return false;
+            }
+        s.waited += inWanted;
+        // a very short word never fills the buffer, so also start after a wait
+        if( (int)s.waiting.size() < PRIME_FRAMES && s.waited < PRIME_FRAMES * FRAME_SAMPLES ) {
+            return false;
+            }
+        s.playing = true;
+        s.waited = 0;
+        }
+    if( s.waiting.empty() ) {
+        s.playing = false;
+        return false;
+        }
+
+    auto next = s.waiting.begin();
+    int samples;
+    uint64_t gap = s.any ? next->first - s.last : 1;
+    if( gap > 1 && gap <= MAX_CONCEALED + 1 ) {
+        // lost on the way: let the decoder fill in
+        samples = opus_decode( s.decoder, NULL, 0, s.pcm, FRAME_SAMPLES, 0 );
+        s.last++;
+        }
+    else {
+        samples = opus_decode( s.decoder, (const unsigned char *)next->second.data(),
+                               (int)next->second.size(), s.pcm, FRAME_SAMPLES, 0 );
+        s.last = next->first;
+        s.any = true;
+        s.waiting.erase( next );
+        }
+    s.position = 0;
+    s.length = samples > 0 ? samples : 0;
+    return true;
+    }
+
+
+// inCount stereo frames
+static void mixSpeakers( opus_int16 *outSamples, int inCount ) {
+    float mix[MAX_MIX * 2];
+    if( inCount > MAX_MIX ) {
+        inCount = MAX_MIX;
+        }
+    memset( mix, 0, inCount * 2 * sizeof( float ) );
+
+    std::lock_guard<std::mutex> hold( speakerLock );
+    for( auto it = speakers.begin(); it != speakers.end(); ) {
+        Speaker &s = it->second;
+        Gain wanted;
+        auto found = gains.find( it->first );
+        if( found != gains.end() ) {
+            wanted = found->second;
+            }
+        // ramped over the block, so moving around does not click
+        float stepLeft = ( wanted.left - s.applied.left ) / inCount;
+        float stepRight = ( wanted.right - s.applied.right ) / inCount;
+        int done = 0;
+        while( done < inCount ) {
+            if( s.position >= s.length && !nextFrame( s, inCount ) ) {
+                break;
+                }
+            while( done < inCount && s.position < s.length ) {
+                float sample = s.pcm[s.position++];
+                mix[done * 2] += sample * ( s.applied.left + stepLeft * done );
+                mix[done * 2 + 1] += sample * ( s.applied.right + stepRight * done );
+                done++;
+                }
+            }
+        s.applied = wanted;
+        s.idle = done > 0 || !s.waiting.empty() ? 0 : s.idle + inCount;
+        if( s.idle > FORGET_AFTER ) {
+            opus_decoder_destroy( s.decoder );
+            it = speakers.erase( it );
+            }
+        else {
+            ++it;
+            }
+        }
+
+    for( int i = 0; i < inCount * 2; i++ ) {
+        float value = mix[i];
+        outSamples[i] = (opus_int16)( value > 32767 ? 32767 : value < -32768 ? -32768 : value );
+        }
+    }
+
+
+void receive( uint32_t inSpeaker, uint64_t inSequence,
+              const unsigned char *inData, int inLength ) {
+    if( inLength <= 0 || inLength > MAX_PACKET ) {
+        return;
+        }
+    std::lock_guard<std::mutex> hold( speakerLock );
+    if( !voiceOpen ) {
+        return;
+        }
+    Speaker &s = speakers[inSpeaker];
+    if( s.decoder == NULL ) {
+        int error;
+        s.decoder = opus_decoder_create( SAMPLE_RATE, 1, &error );
+        if( error != OPUS_OK ) {
+            speakers.erase( inSpeaker );
+            return;
+            }
+        AppLog::infoF( "Voice: hearing player %u", inSpeaker );
+        }
+    if( !s.playing && s.waiting.empty() && s.idle > SAMPLE_RATE / 2 ) {
+        // after a pause anything goes: they may have reconnected and started over
+        s.any = false;
+        }
+    if( s.any && inSequence <= s.last ) {
+        if( s.last - inSequence < 500 ) {
+            return;
+            }
+        // far behind: they reconnected and are counting from the start again
+        s.any = false;
+        s.waiting.clear();
+        }
+    s.waiting[inSequence] = std::string( (const char *)inData, inLength );
+    while( (int)s.waiting.size() > MAX_WAITING_FRAMES ) {
+        s.waiting.erase( s.waiting.begin() );
+        s.any = false;
+        }
+    }
+
+
+void clearSpeakers() {
+    std::lock_guard<std::mutex> hold( speakerLock );
+    for( auto &entry : speakers ) {
+        opus_decoder_destroy( entry.second.decoder );
+        }
+    speakers.clear();
+    gains.clear();
+    }
+
+
+void setSpeakerGain( uint32_t inSpeaker, float inLeft, float inRight ) {
+    std::lock_guard<std::mutex> hold( speakerLock );
+    Gain &g = gains[inSpeaker];
+    g.left = inLeft;
+    g.right = inRight;
+    }
+
+
+bool isSpeaking( uint32_t inSpeaker ) {
+    std::lock_guard<std::mutex> hold( speakerLock );
+    auto found = speakers.find( inSpeaker );
+    return found != speakers.end() && found->second.any
+        && found->second.idle < SPEAKING_HOLD;
     }
 
 
@@ -134,7 +346,12 @@ static void captureCallback( ma_device *, void *, const void *inInput, ma_uint32
 
 
 static void playbackCallback( ma_device *, void *outOutput, const void *, ma_uint32 inFrames ) {
-    pullPlayback( (opus_int16 *)outOutput, inFrames );
+    if( voiceOpen ) {
+        mixSpeakers( (opus_int16 *)outOutput, inFrames );
+        }
+    else {
+        pullPlayback( (opus_int16 *)outOutput, inFrames );
+        }
     }
 
 
@@ -178,7 +395,8 @@ static bool openDevice( ma_device &outDevice, ma_device_type inType, ma_device_d
     config.capture.format = ma_format_s16;
     config.capture.channels = 1;
     config.playback.format = ma_format_s16;
-    config.playback.channels = 1;
+    // voice chat places people left and right
+    config.playback.channels = voiceOpen ? 2 : 1;
     config.periodSizeInMilliseconds = 10;
     config.dataCallback = inCallback;
 
@@ -224,6 +442,61 @@ void init() {
     }
 
 
+bool open( PacketSink inSink ) {
+    if( voiceOpen ) {
+        return true;
+        }
+    if( encoder != NULL ) {
+        AppLog::error( "Voice: turn voice_loopback_test off to use voice chat" );
+        return false;
+        }
+    if( !openCodec() ) {
+        shutdown();
+        return false;
+        }
+    sink = inSink;
+    talking = false;
+    wasTalking = false;
+    sentCount = 0;
+    captureFill = 0;
+    voiceOpen = true;
+    playbackOpen = openDevice( playbackDevice, ma_device_type_playback, playbackCallback );
+    if( !playbackOpen ) {
+        close();
+        return false;
+        }
+    captureOpen = openDevice( captureDevice, ma_device_type_capture, captureCallback );
+    return true;
+    }
+
+
+void close() {
+    if( voiceOpen ) {
+        shutdown();
+        }
+    }
+
+
+bool isOpen() {
+    return voiceOpen;
+    }
+
+
+bool hasMicrophone() {
+    return voiceOpen && captureOpen;
+    }
+
+
+void setTalking( bool inTalking ) {
+    talking = inTalking;
+    }
+
+
+long framesSent() {
+    return sentCount;
+    }
+
+
 void shutdown() {
     // closing a device waits for its callback, so everything after is ours
     if( captureOpen ) {
@@ -249,6 +522,12 @@ void shutdown() {
         opus_decoder_destroy( decoder );
         decoder = NULL;
         }
+    clearSpeakers();
+    {
+        std::lock_guard<std::mutex> hold( speakerLock );
+        voiceOpen = false;
+        }
+    talking = false;
     }
 
 }

@@ -134,6 +134,7 @@ CustomRandomSource randSource( 34957197 );
 
 #include "hetuwmod.h"
 #include "voiceAudio.h"
+#include "voiceChat.h"
 #include "message.h"
 
 #include "yummyLife.h"
@@ -560,6 +561,7 @@ void initDrawString( int inWidth, int inHeight ) {
     
 	HetuwMod::init();
 	VoiceAudio::init();
+    VoiceChat::init();
 	hetuwSetViewSize();
 
     mainFont = new Font( getFontTGAFileName(), 6, 16, false, 16 );
@@ -982,6 +984,7 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
 
 void freeFrameDrawer() {
 
+    VoiceChat::shutdown();
     VoiceAudio::shutdown();
 
 

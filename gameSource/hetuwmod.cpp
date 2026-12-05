@@ -26,6 +26,7 @@
 #include "fitnessScore.h"
 #include "yumRebirthComponent.h"
 #include "voiceAudio.h"
+#include "voiceChat.h"
 
 #include "yummyLife.h"
 #include "yummyGPS.h"
@@ -133,6 +134,7 @@ unsigned char HetuwMod::charKey_ConfirmExit = '%';
 unsigned char HetuwMod::charKey_Minitech = 'v';
 
 unsigned char HetuwMod::charKey_PrintOholCurseProfile = 'o';
+unsigned char HetuwMod::charKey_VoiceTalk = '`';
 
 bool HetuwMod::upKeyDown;
 bool HetuwMod::downKeyDown;
@@ -980,6 +982,7 @@ void HetuwMod::initSettings() {
 
 	// YummyLife
 	yumConfig::registerSetting("key_print_oholcurse_profile", charKey_PrintOholCurseProfile, {preComment: "\n"});
+	yumConfig::registerSetting("key_voice_talk", charKey_VoiceTalk, {postComment: " // push-to-talk for voice chat"});
 
 	const char *photoInstructions =
 	    "\n"
@@ -1335,6 +1338,7 @@ void HetuwMod::initOnBirth() { // will be called from LivingLifePage.cpp
 	writeLineToLogs("my_age", to_string((int)livingLifePage->hetuwGetAge(ourLiveObject)));
 
 	Phex::onBirth();
+	VoiceChat::onBirth();
 
 	namesSeen.clear();
 	if (autoNameMode == NAME_MODE_SHUFFLE) {
@@ -1752,6 +1756,8 @@ void HetuwMod::livingLifeStep() {
 
  	ourLiveObject = livingLifePage->getOurLiveObject();
 	if (!ourLiveObject) return;
+
+	VoiceChat::step();
 
 	if (stepCount % 10 == 0)
 		ourAge = livingLifePage->hetuwGetAge( ourLiveObject );
@@ -2534,6 +2540,7 @@ void HetuwMod::livingLifeDraw() {
 	if (iDrawNames > 0 && bRenderGraveLeaderboards) livingLifePage->hetuwDrawGraveProfiles();
 	if (bRequestGraveInfoFromPhex) Phex::flushGraveIdRequests();
 	if (bDrawPhotoRec) drawPhotoRec(recTakePhoto);
+	VoiceChat::draw();
 	if (bDrawMap) drawMap();
 	Phex::draw();
 	if (getCustomCords == 1) drawCoordsHelpA();
@@ -3850,6 +3857,11 @@ bool HetuwMod::livingLifeKeyDown(unsigned char inASCII) {
 	bool altKey = isAltKeyDown();
 	bool shiftKey = isShiftKeyDown();
 
+	if (!commandKey && VoiceChat::isOn() && isCharKey(inASCII, charKey_VoiceTalk)) {
+		VoiceChat::setTalkKey(true);
+		return true;
+	}
+
 	//printf("hetuw key pressed %c, value: %i, shiftKey %i, commandKey %i\n", inASCII, (int)inASCII, (int)shiftKey, (int)commandKey);
 
 	if (!commandKey && !shiftKey && inASCII == 27) { // ESCAPE KEY
@@ -4296,6 +4308,11 @@ bool HetuwMod::livingLifeKeyDown(unsigned char inASCII) {
 bool HetuwMod::livingLifeKeyUp(unsigned char inASCII) {
 
 	bool r = false;
+
+	// with shift held the release of ` arrives as ~
+	if (isCharKey(inASCII, charKey_VoiceTalk) || (charKey_VoiceTalk == '`' && inASCII == '~')) {
+		VoiceChat::setTalkKey(false);
+	}
 
 	if (Phex::onKeyUp(inASCII)) r = true;
 
@@ -5102,6 +5119,7 @@ void HetuwMod::updatePlayersInRangePanel() {
 
 void HetuwMod::onOurDeath() {
 	
+	VoiceChat::onDeath();
 	if (!bWriteLogs) return;
 
 	for(unsigned k=0; k<playersInMap.size(); k++) {
