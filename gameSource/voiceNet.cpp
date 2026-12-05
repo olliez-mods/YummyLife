@@ -428,6 +428,7 @@ void VoiceNet::Shared::handleLine( const std::string &inLine ) {
                 peer.account = p.at( "account" ).get<std::string>();
                 peer.name = p.at( "name" ).get<std::string>();
                 peer.muted = p.value( "muted", false );
+                peer.micOff = p.value( "mic_off", false );
                 event.peers.push_back( peer );
                 }
             post( event );

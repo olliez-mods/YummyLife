@@ -13,7 +13,8 @@ public:
         uint32_t playerID;
         std::string account;
         std::string name;
-        bool muted;
+        bool muted;              // by us
+        bool micOff;             // they will not be talking
     };
 
     struct Event {

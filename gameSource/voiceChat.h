@@ -8,7 +8,7 @@
 // is nearby, and handles push-to-talk. Off until the player turns it on.
 namespace VoiceChat {
 
-    enum Indicator { OFF, CONNECTING, READY, TALKING, NO_ACCESS, PROBLEM };
+    enum Indicator { OFF, CONNECTING, READY, TALKING, NO_ACCESS, PROBLEM, MIC_OFF };
 
     void init();
     void shutdown();
@@ -29,6 +29,8 @@ namespace VoiceChat {
     void drewPlayer( int inPlayerID, double inHeadX, double inHeadY );
 
     bool isOnline();
+    // the talk key mutes the auto mic
+    bool isMuted();
     std::string statusText();
     // a panel message for the voice service
     void sendCommand( const std::string &inLine );

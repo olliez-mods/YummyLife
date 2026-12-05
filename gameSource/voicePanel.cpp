@@ -29,7 +29,8 @@ static const double HEIGHT = 560;
 static const double ROW = 32;
 static const int ROWS = 10;
 static const int SERVER_PAGE = 50;           // must be a multiple of ROWS
-static const int MIC_ROWS = 6;
+static const int MIC_ROWS = 5;
+static const int THRESHOLD_STEP = 5;
 static const int VOLUME_STEP = 10;
 static const double LOOK_SECONDS = 1;        // how often to see who is around
 static const double HEARD_REFRESH = 10;
@@ -528,7 +529,20 @@ static void drawMeter( double inY ) {
     else if( fill > GOOD ) setDrawColor( 0.35f, 0.9f, 0.4f, 1 );
     else setDrawColor( 0.55f, 0.65f, 0.8f, 1 );
     box( LEFT, inY - 6, LENGTH * fill, 12 );
+    if( VoiceAudio::autoMic() ) {
+        // the auto mic opens past this line
+        setDrawColor( 1, 1, 1, 1 );
+        box( LEFT + LENGTH * VoiceAudio::threshold() / 100.0 - 1.5, inY - 13, 3, 26 );
+        }
     setDrawColor( 1, 1, 1, 1 );
+    if( VoiceAudio::isSending() ) {
+        text( "sending", LEFT + LENGTH + 20, inY );
+        }
+    else if( VoiceChat::isMuted() ) {
+        setDrawColor( 1, 0.62f, 0.1f, 1 );
+        text( "muted", LEFT + LENGTH + 20, inY );
+        setDrawColor( 1, 1, 1, 1 );
+        }
     }
 
 
@@ -540,23 +554,40 @@ static void drawAudio() {
     button( "-", 330, 140, 40, [percent]() { VoiceAudio::setVolume( percent - VOLUME_STEP ); } );
     button( "+", 380, 140, 40, [percent]() { VoiceAudio::setVolume( percent + VOLUME_STEP ); } );
 
-    text( "Mic level:", 30, 190 );
+    bool automatic = VoiceAudio::autoMic();
+    text( "Talking:", 30, 178 );
+    button( "Push to talk", 250, 178, 180, []() { VoiceAudio::setAutoMic( false ); }, !automatic );
+    button( "Auto mic", 440, 178, 150, []() { VoiceAudio::setAutoMic( true ); }, automatic );
+
+    text( "Mic level:", 30, 220 );
     if( VoiceAudio::hasMicrophone() ) {
-        drawMeter( 190 );
-        setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
-        text( "Speaking normally should reach the green. Nothing is sent unless you talk.",
-              30, 222 );
-        setDrawColor( 1, 1, 1, 1 );
+        drawMeter( 220 );
         }
     else {
         setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
         text( VoiceChat::isOnline() ? "No microphone could be opened" : "Shown once voice is connected",
-              250, 190 );
+              250, 220 );
         setDrawColor( 1, 1, 1, 1 );
         }
 
-    text( "Microphone:", 30, 262 );
-    button( "Refresh", 770, 262, 120, []() { mics = VoiceAudio::microphones(); } );
+    if( automatic ) {
+        int at = VoiceAudio::threshold();
+        text( "Opens at:", 30, 256 );
+        button( "-", 250, 256, 40, [at]() { VoiceAudio::setThreshold( at - THRESHOLD_STEP ); } );
+        button( "+", 300, 256, 40, [at]() { VoiceAudio::setThreshold( at + THRESHOLD_STEP ); } );
+        setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
+        text( std::string( "Put the white line just under your voice. " )
+              + (char)HetuwMod::charKey_VoiceTalk + " mutes.", 360, 256 );
+        }
+    else {
+        setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
+        text( std::string( "Hold " ) + (char)HetuwMod::charKey_VoiceTalk
+              + " to talk. Speaking normally should reach the green.", 30, 256 );
+        }
+    setDrawColor( 1, 1, 1, 1 );
+
+    text( "Microphone:", 30, 296 );
+    button( "Refresh", 770, 296, 120, []() { mics = VoiceAudio::microphones(); } );
     std::string chosen = VoiceAudio::microphone();
     total = (int)mics.size() + 1;
     page = std::min( page, ( total - 1 ) / MIC_ROWS );
@@ -567,7 +598,7 @@ static void drawAudio() {
     for( int i = 0; i < MIC_ROWS && page * MIC_ROWS + i < total; i++ ) {
         int index = page * MIC_ROWS + i;
         std::string name = index == 0 ? "" : mics[index - 1];
-        double y = 300 + i * ( ROW + 2 );
+        double y = 332 + i * ( ROW + 2 );
         bool inUse = name == chosen;
         button( inUse ? "In use" : "Use", 30, y, 100,
                 [name]() { VoiceAudio::setMicrophone( name ); }, inUse );

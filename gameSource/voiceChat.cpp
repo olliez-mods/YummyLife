@@ -45,7 +45,10 @@ static bool online = false;
 static bool access = false;
 static bool problem = false;
 static bool talkKey = false;
-static bool talking = false;
+static bool holding = false;                 // the talk key is sending
+static bool muted = false;                   // of the auto mic, saved
+static bool micOff = false;                  // we will not be talking
+static int toldMicOff = -1;                  // what the service last heard
 static bool toldTooYoung = false;
 static long sentBefore = 0;
 static double nextRequest = 0;
@@ -91,12 +94,30 @@ static void audioCaptured( const unsigned char *inData, int inLength ) {
     }
 
 
-static void stopTalking() {
-    if( talking ) {
-        talking = false;
+static void releaseKey() {
+    if( holding ) {
+        holding = false;
         VoiceAudio::setTalking( false );
         AppLog::infoF( "Voice: sent %ld frames", VoiceAudio::framesSent() - sentBefore );
         }
+    }
+
+
+static void stopTalking() {
+    releaseKey();
+    VoiceAudio::setAutoAllowed( false );
+    }
+
+
+static std::string howToTalk() {
+    std::string key( 1, (char)HetuwMod::charKey_VoiceTalk );
+    if( isMuted() ) {
+        return "Connected, mic muted, tap " + key + " to unmute";
+        }
+    if( VoiceAudio::autoMic() ) {
+        return "Connected, mic opens as you speak, " + key + " mutes";
+        }
+    return "Connected, hold " + key + " to talk";
     }
 
 
@@ -116,6 +137,7 @@ static void dropConnection() {
 
 void init() {
     on = SettingsManager::getIntSetting( "yumVoiceOn", 0 ) != 0;
+    muted = SettingsManager::getIntSetting( "yumVoiceMuted", 0 ) != 0;
     }
 
 
@@ -133,6 +155,11 @@ bool isOn() {
     }
 
 
+bool isMuted() {
+    return muted && VoiceAudio::autoMic();
+    }
+
+
 bool isOnline() {
     return online;
     }
@@ -146,7 +173,7 @@ std::string statusText() {
         if( !access ) {
             return "Connected, nobody has vouched for you yet";
             }
-        return std::string( "Connected, hold " ) + (char)HetuwMod::charKey_VoiceTalk + " to talk";
+        return howToTalk();
         }
     if( !Phex::isReadyForVoice() ) {
         return "Waiting for Phex";
@@ -187,7 +214,7 @@ Indicator indicator() {
         if( !access ) {
             return NO_ACCESS;
             }
-        return talking ? TALKING : READY;
+        return VoiceAudio::isSending() ? TALKING : micOff ? MIC_OFF : READY;
         }
     return problem ? PROBLEM : CONNECTING;
     }
@@ -198,15 +225,31 @@ static bool tooYoung() {
     }
 
 
-void setTalkKey( bool inDown ) {
-    if( inDown && !talkKey && alive && !toldTooYoung
-        && HetuwMod::ourLiveObject != NULL && tooYoung() ) {
+static void sayTooYoung() {
+    if( !toldTooYoung ) {
         toldTooYoung = true;
         say( "Too young to talk, you can listen until age 1" );
         }
+    }
+
+
+void setTalkKey( bool inDown ) {
+    if( inDown && !talkKey ) {
+        if( VoiceAudio::autoMic() ) {
+            muted = !muted;
+            SettingsManager::setSetting( "yumVoiceMuted", muted ? 1 : 0 );
+            AppLog::info( muted ? "Voice: mic muted" : "Voice: mic unmuted" );
+            if( muted ) {
+                VoiceAudio::setAutoAllowed( false );
+                }
+            }
+        else if( alive && HetuwMod::ourLiveObject != NULL && tooYoung() ) {
+            sayTooYoung();
+            }
+        }
     talkKey = inDown;
     if( !inDown ) {
-        stopTalking();
+        releaseKey();
         }
     }
 
@@ -266,6 +309,7 @@ static void handleEvents() {
                 online = true;
                 problem = false;
                 nextNearby = 0;
+                toldMicOff = -1;
                 if( !VoiceAudio::isOpen() && !VoiceAudio::open( audioCaptured ) ) {
                     say( "Could not open your audio devices" );
                     }
@@ -280,8 +324,7 @@ static void handleEvents() {
                 VoicePanel::onMessage( event.line );
                 access = event.access;
                 if( access ) {
-                    std::string key( 1, (char)HetuwMod::charKey_VoiceTalk );
-                    say( "Connected, hold " + key + " to talk" );
+                    say( howToTalk() );
                     }
                 else {
                     say( "Connected, but you need somebody to vouch for you" );
@@ -442,8 +485,9 @@ static void drawDisc( doublePair inCenter, double inRadius ) {
     }
 
 
-// faint while quiet, green while talking
-static void drawVoiceIcon( doublePair inCenter, bool inTalking, bool inMuted ) {
+// faint while quiet, green while talking, orange if they will not be
+static void drawVoiceIcon( doublePair inCenter, bool inTalking, bool inMuted,
+                           bool inMicOff ) {
     double size = 0.7;
     if( inTalking ) {
         setDrawColor( 0.1f, 0.65f, 0.25f, 0.95f );
@@ -453,8 +497,13 @@ static void drawVoiceIcon( doublePair inCenter, bool inTalking, bool inMuted ) {
         }
     drawDisc( inCenter, 23 * size );
 
-    float alpha = inTalking ? 1 : 0.75f;
-    setDrawColor( 1, 1, 1, alpha );
+    bool off = inMicOff && !inTalking && !inMuted;
+    if( off ) {
+        setDrawColor( 1, 0.62f, 0.1f, 1 );
+        }
+    else {
+        setDrawColor( 1, 1, 1, inTalking ? 1 : 0.75f );
+        }
     doublePair magnet = { inCenter.x - 11 * size, inCenter.y };
     drawRect( magnet, 4 * size, 5 * size );
     double cone[6] = { inCenter.x - 9 * size, inCenter.y,
@@ -476,6 +525,17 @@ static void drawVoiceIcon( doublePair inCenter, bool inTalking, bool inMuted ) {
                                x + d - w, inCenter.y + side * d };
             drawTriangles( 2, bar );
             }
+        }
+    else if( off ) {
+        // struck through
+        double d = 13 * size, w = 2.5 * size;
+        double bar[12] = { inCenter.x - d - w, inCenter.y - d,
+                           inCenter.x - d + w, inCenter.y - d,
+                           inCenter.x + d + w, inCenter.y + d,
+                           inCenter.x - d - w, inCenter.y - d,
+                           inCenter.x + d + w, inCenter.y + d,
+                           inCenter.x + d - w, inCenter.y + d };
+        drawTriangles( 2, bar );
         }
     else {
         doublePair wave = { inCenter.x + 7 * size, inCenter.y };
@@ -502,18 +562,20 @@ void draw() {
         return;
         }
     for( const auto &head : drawn ) {
-        bool speaking = talking;
-        bool muted = false;
+        bool speaking = VoiceAudio::isSending();
+        bool mutedByUs = false;
+        bool theirsOff = micOff;
         if( head.first != HetuwMod::ourLiveObject->id ) {
             auto peer = peers.find( (uint32_t)head.first );
             if( peer == peers.end() ) {
                 continue;
                 }
-            muted = peer->second.muted;
-            speaking = !muted && VoiceAudio::isSpeaking( (uint32_t)head.first );
+            mutedByUs = peer->second.muted;
+            theirsOff = peer->second.micOff;
+            speaking = !mutedByUs && VoiceAudio::isSpeaking( (uint32_t)head.first );
             }
         doublePair at = { head.second.x, head.second.y + ICON_ABOVE };
-        drawVoiceIcon( at, speaking, muted );
+        drawVoiceIcon( at, speaking, mutedByUs, theirsOff );
         }
     }
 
@@ -552,14 +614,30 @@ void step() {
         sendNearby();
         }
 
-    if( talkKey && !talking && online && access && VoiceAudio::hasMicrophone()
-        && !tooYoung() ) {
-        talking = true;
+    bool mayTalk = alive && online && access && VoiceAudio::hasMicrophone();
+    if( mayTalk && tooYoung() ) {
+        mayTalk = false;
+        if( VoiceAudio::autoMic() ) {
+            sayTooYoung();
+            }
+        }
+    VoiceAudio::setAutoAllowed( mayTalk && !isMuted() );
+
+    micOff = isMuted() || ( online && !VoiceAudio::hasMicrophone() )
+        || ( alive && tooYoung() );
+    if( online && toldMicOff != (int)micOff ) {
+        toldMicOff = micOff;
+        net->sendCommand( micOff ? "{\"type\":\"mic\",\"off\":true}"
+                          : "{\"type\":\"mic\",\"off\":false}" );
+        }
+
+    if( talkKey && !holding && mayTalk && !VoiceAudio::autoMic() ) {
+        holding = true;
         sentBefore = VoiceAudio::framesSent();
         VoiceAudio::setTalking( true );
         }
-    else if( talking && !( online && access ) ) {
-        stopTalking();
+    else if( holding && ( !mayTalk || VoiceAudio::autoMic() ) ) {
+        releaseKey();
         }
     }
 

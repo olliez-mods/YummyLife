@@ -32,8 +32,17 @@ namespace VoiceAudio {
     void setVolume( int inPercent );
     int volume();
 
-    // push-to-talk: the microphone is only encoded while this is on
+    // push-to-talk: the microphone is sent while this is on
     void setTalking( bool inTalking );
+    // auto mic: sends by itself while loud enough, if allowed; both saved
+    void setAutoMic( bool inAuto );
+    bool autoMic();
+    void setAutoAllowed( bool inAllowed );
+    // how loud opens the auto mic, as percent of the level meter
+    void setThreshold( int inPercent );
+    int threshold();
+    // the microphone is being sent right now
+    bool isSending();
     // frames handed to the sink since open()
     long framesSent();
 

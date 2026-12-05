@@ -2255,6 +2255,7 @@ void Phex::drawVoiceButton() {
 		{0.1f, 0.7f, 1.0f, 0.9f},    // talking
 		{0.8f, 0.4f, 0.0f, 0.7f},    // no access yet
 		{0.6f, 0.0f, 0.0f, 0.6f},    // problem
+		{0.8f, 0.4f, 0.0f, 0.7f},    // mic off
 	};
 	setArray(butVoice.colorBckgr, colors[VoiceChat::indicator()], 4);
 	butVoice.visible = true;

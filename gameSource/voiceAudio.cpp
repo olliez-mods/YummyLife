@@ -3,6 +3,7 @@
 #include "miniaudio.h"
 #include <opus.h>
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -61,6 +62,9 @@ static const int FORGET_AFTER = SAMPLE_RATE * 30;
 static const int MAX_MIX = 4800;
 static const int SPEAKING_HOLD = SAMPLE_RATE / 5; // rides over short gaps
 static const int MAX_VOLUME = 200;
+static const int DEFAULT_THRESHOLD = 40;
+static const int PRE_FRAMES = 3;             // sent from before the auto mic opened
+static const int HANG_FRAMES = 25;           // stays open this long after quiet
 
 struct Gain {
     float left = 0;
@@ -85,7 +89,15 @@ static std::atomic<bool> voiceOpen( false );
 static PacketSink sink = NULL;
 static std::atomic<bool> talking( false );
 static std::atomic<long> sentCount( 0 );
-static bool wasTalking = false;               // capture thread only
+static std::atomic<bool> autoOn( false );
+static std::atomic<bool> autoAllowed( false );
+static std::atomic<int> thresholdPercent( DEFAULT_THRESHOLD );
+static std::atomic<bool> sending( false );
+// capture thread only
+static opus_int16 earlier[PRE_FRAMES][FRAME_SAMPLES];
+static int earlierCount = 0;
+static int earlierNext = 0;
+static int hang = 0;
 static std::atomic<int> volumePercent( 100 );
 static std::atomic<int> micLevel( 0 );
 static std::string wantedMic;                 // empty for the system default
@@ -155,6 +167,74 @@ static void loopbackPacket( const unsigned char *inData, int inLength ) {
     }
 
 
+static void encodeFrame( const opus_int16 *inFrame ) {
+    unsigned char packet[MAX_PACKET];
+    int length = opus_encode( encoder, inFrame, FRAME_SAMPLES, packet, MAX_PACKET );
+    if( length > 0 ) {
+        framesEncoded++;
+        bytesEncoded += length;
+        if( voiceOpen ) {
+            sentCount++;
+            sink( packet, length );
+            }
+        else {
+            loopbackPacket( packet, length );
+            }
+        }
+    }
+
+
+// the sample level at a point on the level meter, which covers 60 dB
+static int levelAt( int inPercent ) {
+    return (int)( 32767 * pow( 10.0, ( inPercent / 100.0 - 1 ) * 3 ) );
+    }
+
+
+// voice chat: sends this frame if the talk key or the auto mic says so
+static void gateFrame( const opus_int16 *inFrame ) {
+    bool listening = autoOn && autoAllowed;
+    if( !listening ) {
+        hang = 0;
+        earlierCount = 0;
+        }
+    else {
+        int loudest = 0;
+        for( int i = 0; i < FRAME_SAMPLES; i++ ) {
+            int level = abs( (int)inFrame[i] );
+            if( level > loudest ) {
+                loudest = level;
+                }
+            }
+        if( loudest >= levelAt( thresholdPercent ) ) {
+            hang = HANG_FRAMES;
+            }
+        else if( hang > 0 ) {
+            hang--;
+            }
+        }
+
+    if( talking || hang > 0 ) {
+        // so the first sound of a word is not cut off
+        for( int i = 0; i < earlierCount; i++ ) {
+            encodeFrame( earlier[( earlierNext + PRE_FRAMES - earlierCount + i ) % PRE_FRAMES] );
+            }
+        earlierCount = 0;
+        encodeFrame( inFrame );
+        sending = true;
+        return;
+        }
+    sending = false;
+    // only the auto mic keeps anything from before
+    if( listening ) {
+        memcpy( earlier[earlierNext], inFrame, FRAME_SAMPLES * sizeof( opus_int16 ) );
+        earlierNext = ( earlierNext + 1 ) % PRE_FRAMES;
+        if( earlierCount < PRE_FRAMES ) {
+            earlierCount++;
+            }
+        }
+    }
+
+
 static void processCapture( const opus_int16 *inSamples, int inCount ) {
     // for the level meter, falling off slowly enough to be seen
     int loudest = (int)( micLevel * 0.9 );
@@ -166,16 +246,6 @@ static void processCapture( const opus_int16 *inSamples, int inCount ) {
         }
     micLevel = loudest;
 
-    if( voiceOpen ) {
-        bool now = talking;
-        if( now && !wasTalking ) {
-            captureFill = 0;
-            }
-        wasTalking = now;
-        if( !now ) {
-            return;
-            }
-        }
     for( int i = 0; i < inCount; i++ ) {
         int level = abs( (int)inSamples[i] );
         if( level > peakLevel ) {
@@ -185,18 +255,11 @@ static void processCapture( const opus_int16 *inSamples, int inCount ) {
 
         if( captureFill == FRAME_SAMPLES ) {
             captureFill = 0;
-            unsigned char packet[MAX_PACKET];
-            int length = opus_encode( encoder, captureFrame, FRAME_SAMPLES, packet, MAX_PACKET );
-            if( length > 0 ) {
-                framesEncoded++;
-                bytesEncoded += length;
-                if( voiceOpen ) {
-                    sentCount++;
-                    sink( packet, length );
-                    }
-                else {
-                    loopbackPacket( packet, length );
-                    }
+            if( voiceOpen ) {
+                gateFrame( captureFrame );
+                }
+            else {
+                encodeFrame( captureFrame );
                 }
             }
         }
@@ -358,6 +421,16 @@ bool isSpeaking( uint32_t inSpeaker ) {
     }
 
 
+// only while there is no capture thread
+static void resetCapture() {
+    captureFill = 0;
+    earlierCount = 0;
+    earlierNext = 0;
+    hang = 0;
+    sending = false;
+    }
+
+
 static void captureCallback( ma_device *, void *, const void *inInput, ma_uint32 inFrames ) {
     processCapture( (const opus_int16 *)inInput, inFrames );
     }
@@ -502,8 +575,7 @@ void setMicrophone( const std::string &inName ) {
         captureOpen = false;
         }
     // the capture thread is gone until the next one opens
-    captureFill = 0;
-    wasTalking = false;
+    resetCapture();
     captureOpen = openMicrophone();
     }
 
@@ -529,7 +601,47 @@ int volume() {
     }
 
 
+void setAutoMic( bool inAuto ) {
+    autoOn = inAuto;
+    SettingsManager::setSetting( "yumVoiceAuto", inAuto ? 1 : 0 );
+    }
+
+
+bool autoMic() {
+    return autoOn;
+    }
+
+
+void setAutoAllowed( bool inAllowed ) {
+    autoAllowed = inAllowed;
+    }
+
+
+static int percentOfMeter( int inPercent ) {
+    return inPercent < 0 ? 0 : inPercent > 100 ? 100 : inPercent;
+    }
+
+
+void setThreshold( int inPercent ) {
+    thresholdPercent = percentOfMeter( inPercent );
+    SettingsManager::setSetting( "yumVoiceThreshold", (int)thresholdPercent );
+    }
+
+
+int threshold() {
+    return thresholdPercent;
+    }
+
+
+bool isSending() {
+    return sending;
+    }
+
+
 static void loadSettings() {
+    autoOn = SettingsManager::getIntSetting( "yumVoiceAuto", 0 ) != 0;
+    thresholdPercent = percentOfMeter(
+        SettingsManager::getIntSetting( "yumVoiceThreshold", DEFAULT_THRESHOLD ) );
     int percent = SettingsManager::getIntSetting( "yumVoiceVolume", 100 );
     volumePercent = percent < 0 ? 0 : percent > MAX_VOLUME ? MAX_VOLUME : percent;
     char *name = SettingsManager::getStringSetting( "yumVoiceMic" );
@@ -576,9 +688,9 @@ bool open( PacketSink inSink ) {
         }
     sink = inSink;
     talking = false;
-    wasTalking = false;
+    autoAllowed = false;
     sentCount = 0;
-    captureFill = 0;
+    resetCapture();
     voiceOpen = true;
     playbackOpen = openDevice( playbackDevice, ma_device_type_playback, playbackCallback );
     if( !playbackOpen ) {
@@ -648,6 +760,8 @@ void shutdown() {
         voiceOpen = false;
         }
     talking = false;
+    autoAllowed = false;
+    sending = false;
     micLevel = 0;
     if( contextReady ) {
         ma_context_uninit( &context );
