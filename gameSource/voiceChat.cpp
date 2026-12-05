@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <math.h>
+#include <stdlib.h>
 #include <map>
 
 #include "minorGems/game/game.h"
@@ -38,6 +39,7 @@ static const double MAX_PAN = 0.8;           // the far ear keeps the rest
 static const double TALKING_AGE = 1;
 static const double TILE = 128;              // map units
 static const double ICON_ABOVE = 58;         // from the middle of the head
+static const int MAX_PLAYER_VOLUME = 200;
 
 static bool on = false;
 static bool alive = false;
@@ -59,6 +61,7 @@ static std::string lastSaid;
 static std::string lastPeers;
 static std::map<uint32_t, VoiceNet::Peer> peers; // in range, can hear each other
 static std::map<int, doublePair> heads;      // drawn this frame
+static std::map<std::string, int> volumes;   // by account, only changed ones
 static VoiceNet *net = NULL;
 
 
@@ -135,7 +138,57 @@ static void dropConnection() {
     }
 
 
+// saved as account:percent,account:percent
+static void loadVolumes() {
+    volumes.clear();
+    char *saved = SettingsManager::getStringSetting( "yumVoiceVolumes" );
+    if( saved == NULL ) {
+        return;
+        }
+    std::string all = saved;
+    delete [] saved;
+    size_t from = 0;
+    while( from < all.size() ) {
+        size_t to = all.find( ',', from );
+        if( to == std::string::npos ) {
+            to = all.size();
+            }
+        size_t colon = all.find( ':', from );
+        if( colon != std::string::npos && colon < to ) {
+            int percent = atoi( all.substr( colon + 1, to - colon - 1 ).c_str() );
+            if( percent >= 0 && percent <= MAX_PLAYER_VOLUME ) {
+                volumes[all.substr( from, colon - from )] = percent;
+                }
+            }
+        from = to + 1;
+        }
+    }
+
+
+int playerVolume( const std::string &inAccount ) {
+    auto found = volumes.find( inAccount );
+    return found == volumes.end() ? 100 : found->second;
+    }
+
+
+void setPlayerVolume( const std::string &inAccount, int inPercent ) {
+    int percent = std::max( 0, std::min( MAX_PLAYER_VOLUME, inPercent ) );
+    if( percent == 100 ) {
+        volumes.erase( inAccount );
+        }
+    else {
+        volumes[inAccount] = percent;
+        }
+    std::string all;
+    for( const auto &entry : volumes ) {
+        all += ( all.empty() ? "" : "," ) + entry.first + ":" + std::to_string( entry.second );
+        }
+    SettingsManager::setSetting( "yumVoiceVolumes", all.c_str() );
+    }
+
+
 void init() {
+    loadVolumes();
     on = SettingsManager::getIntSetting( "yumVoiceOn", 0 ) != 0;
     muted = SettingsManager::getIntSetting( "yumVoiceMuted", 0 ) != 0;
     }
@@ -459,6 +512,10 @@ static void placeSpeakers() {
         double volume = ( NEARBY_TILES - distance ) / ( NEARBY_TILES - FULL_TILES );
         volume = std::max( 0.0, std::min( 1.0, volume ) );
         volume = pow( volume, 1.5 );
+        auto voice = peers.find( (uint32_t)o->id );
+        if( voice != peers.end() ) {
+            volume *= playerVolume( voice->second.account ) / 100.0;
+            }
         double pan = std::max( -1.0, std::min( 1.0, ( there.x - here.x ) / PAN_TILES ) ) * MAX_PAN;
         VoiceAudio::setSpeakerGain( (uint32_t)o->id,
                                     (float)( volume * ( pan > 0 ? 1 - pan : 1 ) ),
@@ -485,18 +542,9 @@ static void drawDisc( doublePair inCenter, double inRadius ) {
     }
 
 
-// faint while quiet, green while talking, orange if they will not be
-static void drawVoiceIcon( doublePair inCenter, bool inTalking, bool inMuted,
-                           bool inMicOff ) {
-    double size = 0.7;
-    if( inTalking ) {
-        setDrawColor( 0.1f, 0.65f, 0.25f, 0.95f );
-        }
-    else {
-        setDrawColor( 0, 0, 0, 0.45f );
-        }
-    drawDisc( inCenter, 23 * size );
-
+void drawSpeaker( doublePair inCenter, double inSize, bool inTalking, bool inMuted,
+                  bool inMicOff ) {
+    double size = inSize;
     bool off = inMicOff && !inTalking && !inMuted;
     if( off ) {
         setDrawColor( 1, 0.62f, 0.1f, 1 );
@@ -545,6 +593,21 @@ static void drawVoiceIcon( doublePair inCenter, bool inTalking, bool inMuted,
             drawRect( wave, 2 * size, 11 * size );
             }
         }
+    }
+
+
+// faint while quiet, green while talking, orange if they will not be
+static void drawVoiceIcon( doublePair inCenter, bool inTalking, bool inMuted,
+                           bool inMicOff ) {
+    double size = 0.7;
+    if( inTalking ) {
+        setDrawColor( 0.1f, 0.65f, 0.25f, 0.95f );
+        }
+    else {
+        setDrawColor( 0, 0, 0, 0.45f );
+        }
+    drawDisc( inCenter, 23 * size );
+    drawSpeaker( inCenter, size, inTalking, inMuted, inMicOff );
     }
 
 

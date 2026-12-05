@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "minorGems/game/doublePair.h"
+
 // In-game voice chat: asks Phex for a token, keeps the voice service told who
 // is nearby, and handles push-to-talk. Off until the player turns it on.
 namespace VoiceChat {
@@ -24,6 +26,14 @@ namespace VoiceChat {
     };
     // Phex users within sight right now
     std::vector<Person> peopleInSight();
+
+    // how loud one account is for you, in percent; saved
+    void setPlayerVolume( const std::string &inAccount, int inPercent );
+    int playerVolume( const std::string &inAccount );
+
+    // the speaker icon, crossed out if muted, struck through if their mic is off
+    void drawSpeaker( doublePair inCenter, double inSize, bool inTalking, bool inMuted,
+                      bool inMicOff );
 
     // where a player's head was just drawn, in map pixels
     void drewPlayer( int inPlayerID, double inHeadX, double inHeadY );

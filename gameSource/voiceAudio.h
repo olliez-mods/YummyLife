@@ -32,6 +32,10 @@ namespace VoiceAudio {
     void setVolume( int inPercent );
     int volume();
 
+    // boosts or cuts your microphone, in percent; saved
+    void setSensitivity( int inPercent );
+    int sensitivity();
+
     // push-to-talk: the microphone is sent while this is on
     void setTalking( bool inTalking );
     // auto mic: sends by itself while loud enough, if allowed; both saved

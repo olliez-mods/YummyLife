@@ -62,6 +62,8 @@ static const int FORGET_AFTER = SAMPLE_RATE * 30;
 static const int MAX_MIX = 4800;
 static const int SPEAKING_HOLD = SAMPLE_RATE / 5; // rides over short gaps
 static const int MAX_VOLUME = 200;
+static const int MIN_SENSITIVITY = 25;
+static const int MAX_SENSITIVITY = 400;
 static const int DEFAULT_THRESHOLD = 40;
 static const int PRE_FRAMES = 3;             // sent from before the auto mic opened
 static const int HANG_FRAMES = 25;           // stays open this long after quiet
@@ -99,6 +101,7 @@ static int earlierCount = 0;
 static int earlierNext = 0;
 static int hang = 0;
 static std::atomic<int> volumePercent( 100 );
+static std::atomic<int> sensitivityPercent( 100 );
 static std::atomic<int> micLevel( 0 );
 static std::string wantedMic;                 // empty for the system default
 static ma_context context;                    // for listing and picking devices
@@ -238,20 +241,19 @@ static void gateFrame( const opus_int16 *inFrame ) {
 static void processCapture( const opus_int16 *inSamples, int inCount ) {
     // for the level meter, falling off slowly enough to be seen
     int loudest = (int)( micLevel * 0.9 );
+    int gain = sensitivityPercent;
+
     for( int i = 0; i < inCount; i++ ) {
-        int level = abs( (int)inSamples[i] );
+        int sample = inSamples[i] * gain / 100;
+        sample = sample > 32767 ? 32767 : sample < -32768 ? -32768 : sample;
+        int level = abs( sample );
         if( level > loudest ) {
             loudest = level;
             }
-        }
-    micLevel = loudest;
-
-    for( int i = 0; i < inCount; i++ ) {
-        int level = abs( (int)inSamples[i] );
         if( level > peakLevel ) {
             peakLevel = level;
             }
-        captureFrame[captureFill++] = inSamples[i];
+        captureFrame[captureFill++] = (opus_int16)sample;
 
         if( captureFill == FRAME_SAMPLES ) {
             captureFill = 0;
@@ -263,6 +265,7 @@ static void processCapture( const opus_int16 *inSamples, int inCount ) {
                 }
             }
         }
+    micLevel = loudest;
     }
 
 
@@ -601,6 +604,23 @@ int volume() {
     }
 
 
+static int withinSensitivity( int inPercent ) {
+    return inPercent < MIN_SENSITIVITY ? MIN_SENSITIVITY
+        : inPercent > MAX_SENSITIVITY ? MAX_SENSITIVITY : inPercent;
+    }
+
+
+void setSensitivity( int inPercent ) {
+    sensitivityPercent = withinSensitivity( inPercent );
+    SettingsManager::setSetting( "yumVoiceSensitivity", (int)sensitivityPercent );
+    }
+
+
+int sensitivity() {
+    return sensitivityPercent;
+    }
+
+
 void setAutoMic( bool inAuto ) {
     autoOn = inAuto;
     SettingsManager::setSetting( "yumVoiceAuto", inAuto ? 1 : 0 );
@@ -642,6 +662,8 @@ static void loadSettings() {
     autoOn = SettingsManager::getIntSetting( "yumVoiceAuto", 0 ) != 0;
     thresholdPercent = percentOfMeter(
         SettingsManager::getIntSetting( "yumVoiceThreshold", DEFAULT_THRESHOLD ) );
+    sensitivityPercent = withinSensitivity(
+        SettingsManager::getIntSetting( "yumVoiceSensitivity", 100 ) );
     int percent = SettingsManager::getIntSetting( "yumVoiceVolume", 100 );
     volumePercent = percent < 0 ? 0 : percent > MAX_VOLUME ? MAX_VOLUME : percent;
     char *name = SettingsManager::getStringSetting( "yumVoiceMic" );

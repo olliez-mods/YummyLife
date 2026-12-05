@@ -24,23 +24,25 @@ extern doublePair lastScreenViewCenter;
 namespace VoicePanel {
 
 // sizes before scaling
-static const double WIDTH = 920;
-static const double HEIGHT = 560;
+static const double WIDTH = 1080;
+static const double HEIGHT = 600;
 static const double ROW = 32;
 static const int ROWS = 10;
+static const int PLAYER_ROWS = 12;           // headings included
 static const int SERVER_PAGE = 50;           // must be a multiple of ROWS
 static const int MIC_ROWS = 5;
 static const int THRESHOLD_STEP = 5;
 static const int VOLUME_STEP = 10;
+static const int SENSITIVITY_STEP = 25;
 static const double LOOK_SECONDS = 1;        // how often to see who is around
-static const double HEARD_REFRESH = 10;
-static const double NEARBY_REFRESH = 20;
+static const double PLAYERS_REFRESH = 20;
 static const double MESSAGE_SECONDS = 6;
 
-enum Tab { NEARBY, HEARD, LISTS, AUDIO, ME, TAB_COUNT };
-static const char *TAB_NAMES[TAB_COUNT] = { "Nearby", "Heard", "My lists", "Audio", "Me" };
+enum Tab { PLAYERS, ME, AUDIO, TAB_COUNT };
+static const char *TAB_NAMES[TAB_COUNT] = { "Players", "Me", "Audio" };
+// the pages of the Me tab: your status, then your lists
 static const char *LIST_NAMES[3] = { "vouches", "reports", "mutes" };
-static const char *LIST_TITLES[3] = { "Vouches", "Reports", "Mutes" };
+static const char *PAGE_TITLES[4] = { "Status", "Vouches", "Reports", "Mutes" };
 
 struct Hit {
     double left, bottom, right, top;
@@ -49,10 +51,10 @@ struct Hit {
 
 static bool open = false;
 static bool pressed = false;
-static Tab tab = NEARBY;
-static int list = 0;
+static Tab tab = PLAYERS;
+static int list = -1;                        // on the Me tab, -1 for status
 static int page = 0;
-static std::vector<VoiceChat::Person> people; // in sight, for the Nearby tab
+static std::vector<VoiceChat::Person> people; // in sight, for the Players tab
 static double lookedAt = 0;
 static std::vector<std::string> mics;        // for the Audio tab
 static double requestedAt = 0;
@@ -62,6 +64,8 @@ static json items = json::array();           // one server page
 static int itemsOffset = 0;
 static int total = 0;
 static bool loaded = false;
+static json recent = json::array();          // recently heard, newest first
+static bool recentLoaded = false;
 
 static std::string confirmAccount;           // report waiting for a yes
 static std::string confirmName;
@@ -74,11 +78,10 @@ static doublePair corner;                    // top left
 
 
 static bool showsRows() {
-    if( tab == LISTS ) {
-        return true;
+    if( tab == ME ) {
+        return list >= 0;
         }
-    return ( tab == HEARD || tab == NEARBY ) && !status.is_null()
-        && status.value( "access", false );
+    return tab == PLAYERS && !status.is_null() && status.value( "access", false );
     }
 
 
@@ -87,19 +90,19 @@ static void request() {
     if( !VoiceChat::isOnline() || !showsRows() ) {
         return;
         }
-    int offset = page * ROWS / SERVER_PAGE * SERVER_PAGE;
-    json out;
-    if( tab == NEARBY ) {
+    if( tab == PLAYERS ) {
         json accounts = json::array();
         for( size_t i = 0; i < people.size(); i++ ) {
             accounts.push_back( people[i].account );
             }
-        out = { { "type", "users" }, { "accounts", accounts } };
+        json users = { { "type", "users" }, { "accounts", accounts } };
+        VoiceChat::sendCommand( users.dump() );
+        json heard = { { "type", "list" }, { "offset", 0 }, { "what", "heard" } };
+        VoiceChat::sendCommand( heard.dump() );
+        return;
         }
-    else {
-        out = { { "type", "list" }, { "offset", offset },
-                { "what", tab == HEARD ? "heard" : LIST_NAMES[list] } };
-        }
+    int offset = page * ROWS / SERVER_PAGE * SERVER_PAGE;
+    json out = { { "type", "list" }, { "offset", offset }, { "what", LIST_NAMES[list] } };
     VoiceChat::sendCommand( out.dump() );
     }
 
@@ -113,10 +116,6 @@ static bool look() {
         changed = now[i].account != people[i].account;
         }
     people = now;
-    if( tab == NEARBY ) {
-        total = (int)people.size();
-        page = std::min( page, std::max( 0, ( total - 1 ) / ROWS ) );
-        }
     return changed;
     }
 
@@ -125,7 +124,9 @@ static void reload() {
     items = json::array();
     total = 0;
     loaded = false;
-    if( tab == NEARBY ) {
+    recent = json::array();
+    recentLoaded = false;
+    if( tab == PLAYERS ) {
         look();
         }
     if( tab == AUDIO ) {
@@ -144,7 +145,7 @@ static void showTab( Tab inTab ) {
 
 
 static int rowsPerPage() {
-    return tab == AUDIO ? MIC_ROWS : ROWS;
+    return tab == AUDIO ? MIC_ROWS : tab == PLAYERS ? PLAYER_ROWS : ROWS;
     }
 
 
@@ -155,7 +156,7 @@ static void turnPage( int inDirection ) {
         return;
         }
     page = wanted;
-    if( ( tab == HEARD || tab == LISTS ) && ( page * ROWS < itemsOffset || page * ROWS >= itemsOffset + SERVER_PAGE ) ) {
+    if( tab == ME && list >= 0 && ( page * ROWS < itemsOffset || page * ROWS >= itemsOffset + SERVER_PAGE ) ) {
         loaded = false;
         request();
         }
@@ -182,7 +183,7 @@ void toggle() {
         }
     open = true;
     message = "";
-    showTab( NEARBY );
+    showTab( PLAYERS );
     }
 
 
@@ -196,6 +197,8 @@ void forget() {
     items = json::array();
     total = 0;
     loaded = false;
+    recent = json::array();
+    recentLoaded = false;
     confirmAccount = "";
     }
 
@@ -223,18 +226,25 @@ void onMessage( const std::string &inLine ) {
                 request();
                 }
             }
-        else if( type == "list" || type == "users" ) {
-            // ignore answers to something no longer on screen
-            if( type == "users" ? tab != NEARBY
-                : ( in.at( "what" ) != ( tab == HEARD ? "heard" : LIST_NAMES[list] )
-                    || ( tab != HEARD && tab != LISTS ) ) ) {
+        // answers to something no longer on screen are ignored
+        else if( type == "users" ) {
+            if( tab == PLAYERS ) {
+                items = in.at( "items" );
+                loaded = true;
+                }
+            }
+        else if( type == "list" && in.at( "what" ) == "heard" ) {
+            if( tab == PLAYERS ) {
+                recent = in.at( "items" );
+                recentLoaded = true;
+                }
+            }
+        else if( type == "list" ) {
+            if( tab != ME || list < 0 || in.at( "what" ) != LIST_NAMES[list] ) {
                 return;
                 }
             items = in.at( "items" );
             loaded = true;
-            if( type == "users" ) {
-                return;
-                }
             itemsOffset = in.at( "offset" ).get<int>();
             total = in.at( "total" ).get<int>();
             int last = std::max( 0, ( total - 1 ) / ROWS );
@@ -319,12 +329,25 @@ static void button( const std::string &inLabel, double inX, double inY, double i
     }
 
 
+static void muteButton( const std::string &inAccount, double inY, bool inMuted ) {
+    const char *type = inMuted ? "unmute" : "mute";
+    button( "", 852, inY, 40, [type, inAccount]() { act( type, inAccount ); } );
+    if( inMuted ) {
+        setDrawColor( 0.35f, 0.1f, 0.1f, 1 );
+        box( 852, inY - 13, 40, 26 );
+        }
+    setDrawColor( 1, 1, 1, 1 );
+    VoiceChat::drawSpeaker( at( 872, inY ), 0.7 * unit, false, inMuted, false );
+    setDrawColor( 1, 1, 1, 1 );
+    }
+
+
 static void drawMe() {
     if( status.is_null() ) {
         text( "Waiting for your status...", 30, 140 );
         return;
         }
-    double y = 140;
+    double y = 190;
     bool access = status.value( "access", false );
     std::string standing = access ? "Yes" : "No, ask somebody with access to vouch for you";
     if( status.value( "blocked", false ) ) standing = "No, blocked by an admin";
@@ -356,7 +379,7 @@ static void drawMe() {
 
     json by = status.value( "vouched_by", json::array() );
     text( by.empty() ? "Nobody has vouched for you yet" : "Vouched for by:", 30, y );
-    const size_t SHOWN = 12;
+    const size_t SHOWN = 10;
     for( size_t i = 0; i < by.size() && i < SHOWN; i++ ) {
         bool counting = by[i].value( "counting", false );
         if( !counting ) setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
@@ -390,8 +413,26 @@ static std::string fitted( const std::string &inText, double inWidth, size_t inM
     }
 
 
+static void drawVolume( const std::string &inAccount, double inY ) {
+    int percent = VoiceChat::playerVolume( inAccount );
+    button( "-", 906, inY, 32, [inAccount, percent]() {
+            VoiceChat::setPlayerVolume( inAccount, percent - VOLUME_STEP );
+            } );
+    button( "+", 1018, inY, 32, [inAccount, percent]() {
+            VoiceChat::setPlayerVolume( inAccount, percent + VOLUME_STEP );
+            } );
+    setDrawColor( 1, 1, 1, percent == 100 ? 0.6f : 1 );
+    text( std::to_string( percent ) + "%", 978, inY, alignCenter );
+    setDrawColor( 1, 1, 1, 1 );
+    }
+
+
+enum RowKind { LISTED, IN_SIGHT, RECENT };
+
+
 // inCharacter is their name in game, only known for people in sight
-static void drawRow( const json &inItem, double inY, const std::string &inCharacter = "" ) {
+static void drawRow( const json &inItem, double inY, RowKind inKind,
+                     const std::string &inCharacter = "" ) {
     std::string account = inItem.value( "account", std::string() );
     std::string name = nameOf( inItem );
     bool theirAccess = inItem.value( "access", false );
@@ -403,23 +444,21 @@ static void drawRow( const json &inItem, double inY, const std::string &inCharac
     bool slots = status.is_null() || !status.count( "slots_left" )
         || !status["slots_left"].is_number() || status["slots_left"].get<int>() > 0;
 
-    bool nearby = tab == NEARBY;
+    bool listed = inKind == LISTED;
     setDrawColor( 1, 1, 1, 1 );
-    text( fitted( name, nearby ? 210 : 290 ), 30, inY );
+    text( fitted( name, listed ? 290 : 210 ), 30, inY );
     setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
-    if( nearby ) {
+    if( inKind == IN_SIGHT ) {
         text( fitted( inCharacter.empty() ? "(unnamed)" : plain( inCharacter ), 190 ), 250, inY );
+        }
+    else if( inKind == RECENT ) {
+        text( agoText( inItem ), 250, inY );
         }
     else {
         text( plain( account ).substr( 0, 6 ), 330, inY );
         }
-    if( tab == HEARD ) {
-        text( agoText( inItem ), 430, inY );
-        }
-    else {
-        if( theirAccess ) setDrawColor( 0.4f, 0.9f, 0.4f, 1 );
-        text( theirAccess ? "access" : "no access", nearby ? 450 : 430, inY );
-        }
+    if( theirAccess ) setDrawColor( 0.4f, 0.9f, 0.4f, 1 );
+    text( theirAccess ? "access" : "no access", listed ? 430 : 450, inY );
     setDrawColor( 1, 1, 1, 1 );
     if( self ) {
         text( "you", 640, inY );
@@ -441,11 +480,9 @@ static void drawRow( const json &inItem, double inY, const std::string &inCharac
                 confirmName = name;
                 } );
         }
-    if( muted ) {
-        button( "Unmute", 790, inY, 100, [account]() { act( "unmute", account ); }, true );
-        }
-    else {
-        button( "Mute", 790, inY, 100, [account]() { act( "mute", account ); } );
+    muteButton( account, inY, muted );
+    if( !listed ) {
+        drawVolume( account, inY );
         }
     }
 
@@ -456,42 +493,85 @@ static void drawPages() {
         char line[64];
         snprintf( line, sizeof( line ), "page %d / %d", page + 1, pages );
         setDrawColor( 1, 1, 1, 1 );
-        text( line, 780, HEIGHT - 26, alignCenter );
-        button( "<", 670, HEIGHT - 26, 40, []() { turnPage( -1 ); } );
-        button( ">", 850, HEIGHT - 26, 40, []() { turnPage( 1 ); } );
+        text( line, WIDTH - 140, HEIGHT - 26, alignCenter );
+        button( "<", WIDTH - 250, HEIGHT - 26, 40, []() { turnPage( -1 ); } );
+        button( ">", WIDTH - 70, HEIGHT - 26, 40, []() { turnPage( 1 ); } );
         }
     }
 
 
-static void drawNearby( double inTop ) {
+static void drawPerson( const VoiceChat::Person &inPerson, double inY ) {
+    for( size_t i = 0; i < items.size(); i++ ) {
+        if( items[i].value( "account", std::string() ) == inPerson.account ) {
+            drawRow( items[i], inY, IN_SIGHT, inPerson.character );
+            return;
+            }
+        }
+    setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
+    text( plain( inPerson.account ).substr( 0, 6 ), 30, inY );
+    text( fitted( plain( inPerson.character ), 190 ), 250, inY );
+    text( loaded ? "not known to voice yet" : "loading...", 450, inY );
+    }
+
+
+static void drawHeading( const char *inText, double inY, bool inVolume ) {
+    setDrawColor( 0.45f, 0.75f, 1, 1 );
+    text( inText, 30, inY );
+    if( inVolume ) {
+        text( "Volume", 978, inY, alignCenter );
+        }
+    }
+
+
+static void drawNote( const char *inText, double inY ) {
+    setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
+    text( inText, 30, inY );
+    }
+
+
+// people in sight, then whoever else you heard lately, paged as one list
+static void drawPlayers( double inTop ) {
+    std::vector<std::function<void( double )> > lines;
+
+    lines.push_back( []( double y ) { drawHeading( "Nearby", y, true ); } );
     if( people.empty() ) {
-        text( "No Phex users in sight.", 30, inTop );
-        return;
+        lines.push_back( []( double y ) { drawNote( "No Phex users in sight.", y ); } );
         }
-    for( int i = 0; i < ROWS && page * ROWS + i < (int)people.size(); i++ ) {
-        const VoiceChat::Person &person = people[page * ROWS + i];
-        double y = inTop + i * ( ROW + 2 );
-        bool found = false;
-        for( size_t k = 0; k < items.size() && !found; k++ ) {
-            if( items[k].value( "account", std::string() ) == person.account ) {
-                drawRow( items[k], y, person.character );
-                found = true;
-                }
+    for( size_t i = 0; i < people.size(); i++ ) {
+        lines.push_back( [i]( double y ) { drawPerson( people[i], y ); } );
+        }
+
+    lines.push_back( []( double y ) { drawHeading( "Recently heard", y, false ); } );
+    size_t before = lines.size();
+    for( size_t i = 0; i < recent.size(); i++ ) {
+        std::string account = recent[i].value( "account", std::string() );
+        bool inSight = false;
+        for( size_t k = 0; k < people.size() && !inSight; k++ ) {
+            inSight = people[k].account == account;
             }
-        if( !found ) {
-            setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
-            text( plain( person.account ).substr( 0, 6 ), 30, y );
-            text( fitted( plain( person.character ), 190 ), 250, y );
-            text( loaded ? "not known to voice yet" : "loading...", 450, y );
+        if( !inSight ) {
+            lines.push_back( [i]( double y ) { drawRow( recent[i], y, RECENT ); } );
             }
         }
+    if( lines.size() == before ) {
+        lines.push_back( []( double y ) {
+                drawNote( recentLoaded ? "Nobody else in the last day." : "Loading...", y );
+                } );
+        }
+
+    total = (int)lines.size();
+    page = std::min( page, ( total - 1 ) / PLAYER_ROWS );
+    for( int i = 0; i < PLAYER_ROWS && page * PLAYER_ROWS + i < total; i++ ) {
+        lines[page * PLAYER_ROWS + i]( inTop + i * ( ROW + 2 ) );
+        }
+    setDrawColor( 1, 1, 1, 1 );
     drawPages();
     }
 
 
 static void drawRows( double inTop ) {
-    if( tab == NEARBY ) {
-        drawNearby( inTop );
+    if( tab == PLAYERS ) {
+        drawPlayers( inTop );
         return;
         }
     if( !loaded ) {
@@ -499,14 +579,13 @@ static void drawRows( double inTop ) {
         return;
         }
     if( total == 0 ) {
-        const char *none = tab == HEARD ? "You have not heard anybody in the last day" : "Nothing here";
-        text( none, 30, inTop );
+        text( "Nothing here", 30, inTop );
         return;
         }
     for( int i = 0; i < ROWS; i++ ) {
         int index = page * ROWS + i - itemsOffset;
         if( index >= 0 && index < (int)items.size() ) {
-            drawRow( items[index], inTop + i * ( ROW + 2 ) );
+            drawRow( items[index], inTop + i * ( ROW + 2 ), LISTED );
             }
         }
     drawPages();
@@ -554,40 +633,49 @@ static void drawAudio() {
     button( "-", 330, 140, 40, [percent]() { VoiceAudio::setVolume( percent - VOLUME_STEP ); } );
     button( "+", 380, 140, 40, [percent]() { VoiceAudio::setVolume( percent + VOLUME_STEP ); } );
 
-    bool automatic = VoiceAudio::autoMic();
-    text( "Talking:", 30, 178 );
-    button( "Push to talk", 250, 178, 180, []() { VoiceAudio::setAutoMic( false ); }, !automatic );
-    button( "Auto mic", 440, 178, 150, []() { VoiceAudio::setAutoMic( true ); }, automatic );
+    int boost = VoiceAudio::sensitivity();
+    snprintf( line, sizeof( line ), "Mic sensitivity: %d%%", boost );
+    text( line, 30, 176 );
+    button( "-", 330, 176, 40, [boost]() { VoiceAudio::setSensitivity( boost - SENSITIVITY_STEP ); } );
+    button( "+", 380, 176, 40, [boost]() { VoiceAudio::setSensitivity( boost + SENSITIVITY_STEP ); } );
+    setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
+    text( "Raise it if you are quiet or the mic will not open.", 440, 176 );
+    setDrawColor( 1, 1, 1, 1 );
 
-    text( "Mic level:", 30, 220 );
+    bool automatic = VoiceAudio::autoMic();
+    text( "Talking:", 30, 214 );
+    button( "Push to talk", 250, 214, 180, []() { VoiceAudio::setAutoMic( false ); }, !automatic );
+    button( "Auto mic", 440, 214, 150, []() { VoiceAudio::setAutoMic( true ); }, automatic );
+
+    text( "Mic level:", 30, 256 );
     if( VoiceAudio::hasMicrophone() ) {
-        drawMeter( 220 );
+        drawMeter( 256 );
         }
     else {
         setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
         text( VoiceChat::isOnline() ? "No microphone could be opened" : "Shown once voice is connected",
-              250, 220 );
+              250, 256 );
         setDrawColor( 1, 1, 1, 1 );
         }
 
     if( automatic ) {
         int at = VoiceAudio::threshold();
-        text( "Opens at:", 30, 256 );
-        button( "-", 250, 256, 40, [at]() { VoiceAudio::setThreshold( at - THRESHOLD_STEP ); } );
-        button( "+", 300, 256, 40, [at]() { VoiceAudio::setThreshold( at + THRESHOLD_STEP ); } );
+        text( "Opens at:", 30, 292 );
+        button( "-", 250, 292, 40, [at]() { VoiceAudio::setThreshold( at - THRESHOLD_STEP ); } );
+        button( "+", 300, 292, 40, [at]() { VoiceAudio::setThreshold( at + THRESHOLD_STEP ); } );
         setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
         text( std::string( "Put the white line just under your voice. " )
-              + (char)HetuwMod::charKey_VoiceTalk + " mutes.", 360, 256 );
+              + (char)HetuwMod::charKey_VoiceTalk + " mutes.", 360, 292 );
         }
     else {
         setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
         text( std::string( "Hold " ) + (char)HetuwMod::charKey_VoiceTalk
-              + " to talk. Speaking normally should reach the green.", 30, 256 );
+              + " to talk. Speaking normally should reach the green.", 30, 292 );
         }
     setDrawColor( 1, 1, 1, 1 );
 
-    text( "Microphone:", 30, 296 );
-    button( "Refresh", 770, 296, 120, []() { mics = VoiceAudio::microphones(); } );
+    text( "Microphone:", 30, 332 );
+    button( "Refresh", WIDTH - 150, 332, 120, []() { mics = VoiceAudio::microphones(); } );
     std::string chosen = VoiceAudio::microphone();
     total = (int)mics.size() + 1;
     page = std::min( page, ( total - 1 ) / MIC_ROWS );
@@ -598,7 +686,7 @@ static void drawAudio() {
     for( int i = 0; i < MIC_ROWS && page * MIC_ROWS + i < total; i++ ) {
         int index = page * MIC_ROWS + i;
         std::string name = index == 0 ? "" : mics[index - 1];
-        double y = 332 + i * ( ROW + 2 );
+        double y = 368 + i * ( ROW + 2 );
         bool inUse = name == chosen;
         button( inUse ? "In use" : "Use", 30, y, 100,
                 [name]() { VoiceAudio::setMicrophone( name ); }, inUse );
@@ -621,7 +709,8 @@ static void drawBody() {
         return;
         }
     if( !VoiceChat::isOn() ) {
-        text( "Turn voice on to use this panel.", 30, 140 );
+        text( "Voice chat is off.", WIDTH / 2, 220, alignCenter );
+        button( "Turn voice on", WIDTH / 2 - 100, 280, 200, []() { VoiceChat::toggle(); } );
         return;
         }
     if( !VoiceChat::isOnline() ) {
@@ -640,25 +729,25 @@ static void drawBody() {
         button( "Cancel", WIDTH / 2 + 20, 330, 170, []() { confirmAccount = ""; } );
         return;
         }
-    if( tab == ME ) {
-        drawMe();
-        return;
-        }
-    if( !showsRows() ) {
-        text( "You need access first, ask somebody to vouch for you.", 30, 140 );
-        return;
-        }
-
     double top = 140;
-    if( tab == LISTS ) {
-        for( int i = 0; i < 3; i++ ) {
-            button( LIST_TITLES[i], 30 + i * 150, 140, 140, [i]() {
-                    list = i;
+    if( tab == ME ) {
+        for( int i = 0; i < 4; i++ ) {
+            button( PAGE_TITLES[i], 30 + i * 150, 140, 140, [i]() {
+                    list = i - 1;
                     page = 0;
                     reload();
-                    }, list == i );
+                    }, list == i - 1 );
+            }
+        setDrawColor( 1, 1, 1, 1 );
+        if( list < 0 ) {
+            drawMe();
+            return;
             }
         top = 180;
+        }
+    else if( !showsRows() ) {
+        text( "You need access first, ask somebody to vouch for you.", 30, 140 );
+        return;
         }
     setDrawColor( 1, 1, 1, 1 );
     drawRows( top );
@@ -670,12 +759,12 @@ void draw() {
         return;
         }
     double now = game_getCurrentTime();
-    if( tab == NEARBY && now - lookedAt > LOOK_SECONDS && look() ) {
+    if( tab == PLAYERS && now - lookedAt > LOOK_SECONDS && look() ) {
         request();
         }
     else if( VoiceChat::isOnline() && showsRows()
-             && now - requestedAt > ( !loaded ? 3 : tab == NEARBY ? NEARBY_REFRESH : HEARD_REFRESH )
-             && ( tab == HEARD || tab == NEARBY || !loaded ) ) {
+             && now - requestedAt > ( loaded ? PLAYERS_REFRESH : 3 )
+             && ( tab == PLAYERS || !loaded ) ) {
         request();
         }
 
