@@ -53,6 +53,7 @@ ogg.cpp \
 zoomView.cpp \
 categoryBank.cpp \
 EditorCategoryPage.cpp \
+EditorCategoryTestPage.cpp \
 RadioButtonSet.cpp \
 EditorScenePage.cpp \
 groundSprites.cpp \

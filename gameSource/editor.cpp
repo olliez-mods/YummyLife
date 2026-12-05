@@ -62,12 +62,16 @@ int accountHmacVersionNumber = 0;
 #include "EditorTransitionPage.h"
 #include "EditorAnimationPage.h"
 #include "EditorCategoryPage.h"
+#include "EditorCategoryTestPage.h"
 #include "EditorScenePage.h"
 #include "EditorExportPage.h"
 #include "EditorBundleImportPage.h"
 #include "EditorSyncPage.h"
 
 #include "LoadingPage.h"
+#include "TextButton.h"
+
+#include "minorGems/ui/event/ActionListener.h"
 
 #include "spriteBank.h"
 #include "objectBank.h"
@@ -106,6 +110,7 @@ EditorObjectPage *objectPage;
 EditorTransitionPage *transPage;
 EditorAnimationPage *animPage;
 EditorCategoryPage *categoryPage;
+EditorCategoryTestPage *categoryTestPage;
 EditorScenePage *scenePage;
 EditorExportPage *exportPage;
 EditorBundleImportPage *bundleImportPage;
@@ -354,6 +359,122 @@ void freeDrawString() {
 
 
 
+// YummyLife:  a server reading this same data folder reloads when it finds
+// this flag, then deletes it and restarts its clients
+#define DEV_RESTART_Y 335
+#define DEV_RESTART_TIMEOUT 5.0
+#define DEV_RESTART_SHOW_TIME 4.0
+
+enum DevRestartStatus {
+    devRestartNone,
+    devRestartWaiting,
+    devRestartPickedUp,
+    devRestartNoServer,
+    devRestartWriteFailed
+    };
+
+static TextButton *devRestartButton = NULL;
+static DevRestartStatus devRestartStatus = devRestartNone;
+static double devRestartTime = 0;
+
+
+static File *getDevRestartFlag() {
+    File objectsDir( NULL, "objects" );
+    return objectsDir.getChildFile( "reloadData.flag" );
+    }
+
+
+static void sendDevRestart() {
+    File *flag = getDevRestartFlag();
+    
+    if( flag->writeToFile( "1" ) ) {
+        devRestartStatus = devRestartWaiting;
+        }
+    else {
+        devRestartStatus = devRestartWriteFailed;
+        }
+    delete flag;
+    
+    devRestartTime = Time::getCurrentTime();
+    }
+
+
+class DevRestartListener : public ActionListener {
+    public:
+        virtual void actionPerformed( GUIComponent *inTarget ) {
+            sendDevRestart();
+            }
+    };
+
+static DevRestartListener devRestartListener;
+
+
+static void drawDevRestart() {
+    if( devRestartButton == NULL || currentGamePage == loadingPage ) {
+        return;
+        }
+    
+    double now = Time::getCurrentTime();
+    
+    if( devRestartStatus == devRestartWaiting ) {
+        File *flag = getDevRestartFlag();
+        
+        if( ! flag->exists() ) {
+            devRestartStatus = devRestartPickedUp;
+            devRestartTime = now;
+            }
+        else if( now - devRestartTime > DEV_RESTART_TIMEOUT ) {
+            devRestartStatus = devRestartNoServer;
+            devRestartTime = now;
+            }
+        delete flag;
+        }
+    else if( devRestartStatus != devRestartNone &&
+             now - devRestartTime > DEV_RESTART_SHOW_TIME ) {
+        devRestartStatus = devRestartNone;
+        }
+    
+    devRestartButton->base_draw( lastScreenViewCenter, viewWidth );
+
+    const char *message = NULL;
+    
+    switch( devRestartStatus ) {
+        case devRestartWaiting:
+            message = "Waiting for server...";
+            setDrawColor( 1, 1, 1, 1 );
+            break;
+        case devRestartPickedUp:
+            message = "Server is restarting";
+            setDrawColor( 0.5, 1, 0.5, 1 );
+            break;
+        case devRestartNoServer:
+            message = "No server picked it up";
+            setDrawColor( 1, 0.5, 0.5, 1 );
+            break;
+        case devRestartWriteFailed:
+            message = "Could not write objects/reloadData.flag";
+            setDrawColor( 1, 0.5, 0.5, 1 );
+            break;
+        default:
+            break;
+        }
+    
+    if( message != NULL ) {
+        doublePair pos = devRestartButton->getPosition();
+        pos.x -= devRestartButton->getWidth() / 2 + 10;
+        
+        smallFont->drawString( message, pos, alignRight );
+        }
+    }
+
+
+static char isOverDevRestart() {
+    return devRestartButton != NULL && currentGamePage != loadingPage &&
+        devRestartButton->isMouseOver();
+    }
+
+
+
 void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
                       const char *inCustomRecordedGameData,
                       char inPlayingBack ) {
@@ -453,6 +574,12 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
     numbersFontFixed = new Font( getFontTGAFileName(), 6, 16, true, 16, 16 );
     
     mainFontFixed->setMinimumPositionPrecision( 1 );
+
+    devRestartButton = new TextButton( smallFont, 0, DEV_RESTART_Y, 
+                                       "Svr + Cli - Restart" );
+    devRestartButton->setPosition( 
+        640 - 12 - devRestartButton->getWidth() / 2, DEV_RESTART_Y );
+    devRestartButton->addActionListener( &devRestartListener );
     numbersFontFixed->setMinimumPositionPrecision( 1 );
     
 
@@ -524,6 +651,7 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
     transPage = new EditorTransitionPage;
     animPage = new EditorAnimationPage;
     categoryPage = new EditorCategoryPage;
+    categoryTestPage = new EditorCategoryTestPage;
     scenePage = new EditorScenePage;
     exportPage = new EditorExportPage;
     bundleImportPage = new EditorBundleImportPage;
@@ -549,6 +677,9 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
 
 
 void freeFrameDrawer() {
+    delete devRestartButton;
+    devRestartButton = NULL;
+    
     delete smallFont;
     delete smallFontFixed;
     delete mediumFont;
@@ -584,6 +715,7 @@ void freeFrameDrawer() {
     delete transPage;
     delete animPage;
     delete categoryPage;
+    delete categoryTestPage;
     delete scenePage;
     delete exportPage;
     delete bundleImportPage;
@@ -628,6 +760,7 @@ void freeFrameDrawer() {
 // some updates are still embedded in draw code, so pass a switch to 
 // turn them off
 static void drawFrameNoUpdate( char inUpdate );
+
 
 
 
@@ -1442,6 +1575,19 @@ void drawFrame( char inUpdate ) {
                 currentGamePage = transPage;
                 currentGamePage->base_makeActive( true );
                 }
+            else if( categoryPage->checkSignal( "categoryTest" ) ) {
+                categoryTestPage->setSubject(
+                    categoryPage->getCurrentCategory(),
+                    categoryPage->getCurrentObject() );
+                currentGamePage = categoryTestPage;
+                currentGamePage->base_makeActive( true );
+                }
+            }
+        else if( currentGamePage == categoryTestPage ) {
+            if( categoryTestPage->checkSignal( "categoryEditor" ) ) {
+                currentGamePage = categoryPage;
+                currentGamePage->base_makeActive( true );
+                }
             }
         else if( currentGamePage == scenePage ) {
             if( scenePage->checkSignal( "animEditor" ) ) {
@@ -1522,6 +1668,8 @@ void drawFrameNoUpdate( char inUpdate ) {
     if( currentGamePage != NULL ) {
         currentGamePage->base_draw( lastScreenViewCenter, viewWidth );
         }
+    
+    drawDevRestart();
     }
 
 
@@ -1560,6 +1708,10 @@ void pointerMove( float inX, float inY ) {
         return;
         }
     
+    if( devRestartButton != NULL ) {
+        devRestartButton->base_pointerMove( inX, inY );
+        }
+
     if( currentGamePage != NULL ) {
         currentGamePage->base_pointerMove( inX, inY );
         }
@@ -1569,6 +1721,11 @@ void pointerMove( float inX, float inY ) {
 
 void pointerDown( float inX, float inY ) {
     if( isPaused() ) {
+        return;
+        }
+
+    if( isOverDevRestart() ) {
+        devRestartButton->base_pointerDown( inX, inY );
         return;
         }
 
@@ -1594,6 +1751,10 @@ void pointerDrag( float inX, float inY ) {
 void pointerUp( float inX, float inY ) {
     if( isPaused() ) {
         return;
+        }
+
+    if( devRestartButton != NULL && currentGamePage != loadingPage ) {
+        devRestartButton->base_pointerUp( inX, inY );
         }
 
     if( currentGamePage != NULL ) {
@@ -1733,6 +1894,11 @@ void keyUp( unsigned char inASCII ) {
 
 void specialKeyDown( int inKey ) {
     if( isPaused() ) {
+        return;
+        }
+
+    if( inKey == MG_KEY_F5 && currentGamePage != loadingPage ) {
+        sendDevRestart();
         return;
         }
 

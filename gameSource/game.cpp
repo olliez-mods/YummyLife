@@ -1509,6 +1509,59 @@ static void startConnectingNoAHAPCheck() {
 
 
 
+// YummyLife:  after relaunching for a server data reload, go straight back
+// to the life we left
+static char rejoinAfterDataReload() {
+    static char checked = false;
+    
+    if( checked ) {
+        return false;
+        }
+    checked = true;
+    
+    FILE *rejoinFile = fopen( REJOIN_AFTER_RELOAD_FILE, "r" );
+    
+    if( rejoinFile == NULL ) {
+        return false;
+        }
+    
+    char address[256];
+    int port = 0;
+    int custom = 0;
+    
+    int numRead = fscanf( rejoinFile, "%255s %d %d", address, &port, &custom );
+    
+    fclose( rejoinFile );
+    remove( REJOIN_AFTER_RELOAD_FILE );
+    
+    if( numRead != 3 || userEmail == NULL || accountKey == NULL ) {
+        return false;
+        }
+    
+    if( serverIP != NULL ) {
+        delete [] serverIP;
+        }
+    serverIP = stringDuplicate( address );
+    serverPort = port;
+    usingCustomServer = custom;
+    
+    HetuwMod::onGotServerAddress( usingCustomServer, serverIP, serverPort );
+    
+    if( userTwinCode != NULL ) {
+        delete [] userTwinCode;
+        userTwinCode = NULL;
+        }
+
+    userReconnect = true;
+    
+    currentGamePage = livingLifePage;
+    currentGamePage->base_makeActive( true );
+    
+    return true;
+    }
+
+
+
 static void startConnecting() {
     if( ! isAHAP || 
         SettingsManager::getIntSetting( "ahapSkipDataUpdate", 0 ) ) {
@@ -2412,7 +2465,9 @@ currentGamePage->base_makeActive( true );
                 }
             }
         else if( currentGamePage == existingAccountPage ) {    
-            if( existingAccountPage->checkSignal( "quit" ) ) {
+            if( rejoinAfterDataReload() ) {
+                }
+            else if( existingAccountPage->checkSignal( "quit" ) ) {
                 quitGame();
                 }
             else if( existingAccountPage->checkSignal( "poll" ) ) {
@@ -2666,6 +2721,14 @@ currentGamePage->base_makeActive( true );
 
                 existingAccountPage->setStatusPosition( true );
 
+                currentGamePage->base_makeActive( true );
+                }
+            else if( livingLifePage->checkSignal( "relaunchFailed" ) ) {
+                // the rejoin file stays, so a manual restart still rejoins
+                currentGamePage = finalMessagePage;
+                
+                finalMessagePage->setMessageKey( "manualRestartMessage" );
+                
                 currentGamePage->base_makeActive( true );
                 }
             else if( livingLifePage->checkSignal( "reconnectFailed" ) ) {

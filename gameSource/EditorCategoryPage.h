@@ -35,6 +35,14 @@ class EditorCategoryPage : public GamePage, public ActionListener {
 
         void clearUseOfObject( int inObjectID );
 
+        // what the test page should show, -1 if nothing selected
+        int getCurrentCategory() {
+            return mCurrentCategory;
+            }
+        int getCurrentObject() {
+            return mCurrentObject;
+            }
+
 
         virtual void actionPerformed( GUIComponent *inTarget );
         
@@ -60,6 +68,7 @@ class EditorCategoryPage : public GamePage, public ActionListener {
         Picker mObjectChildPicker;
 
         TextButton mTransEditorButton;
+        TextButton mTestButton;
         
         CheckboxButton mIsPatternCheckbox;
         CheckboxButton mIsProbSetCheckbox;

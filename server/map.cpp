@@ -3307,6 +3307,393 @@ void reseedMap( char inForceFresh ) {
 
 
 
+static void restoreMapDummies() {
+    FILE *dummyFile = fopen( "mapDummyRecall.txt", "r" );
+    
+    if( dummyFile != NULL ) {
+        AppLog::info( "Found mapDummyRecall.txt file, restoring dummy objects "
+                      "on map" );
+        
+        skipTrackingMapChanges = true;
+        
+        int numRead = 5;
+        
+        int numSet = 0;
+        
+        int numStale = 0;
+
+        while( numRead == 5 || numRead == 7 ) {
+            
+            int x, y, parentID, dummyIndex, slot, b;
+            
+            char marker;            
+            
+            slot = -1;
+            b = 0;
+            
+            numRead = fscanf( dummyFile, "(%d,%d) %c %d %d [%d %d]\n", 
+                              &x, &y, &marker, &parentID, &dummyIndex,
+                              &slot, &b );
+            if( numRead == 5 || numRead == 7 ) {
+
+                if( dbLookTimeGet( x, y ) <= 0 ) {
+                    // stale area of map
+                    numStale++;
+                    continue;
+                    }                
+                
+                ObjectRecord *parent = getObject( parentID );
+                
+                int dummyID = -1;
+                
+                if( parent != NULL ) {
+                    
+                    if( marker == 'u' && parent->numUses-1 > dummyIndex ) {
+                        dummyID = parent->useDummyIDs[ dummyIndex ];
+                        }
+                    else if( marker == 'v' && 
+                             parent->numVariableDummyIDs > dummyIndex ) {
+                        dummyID = parent->variableDummyIDs[ dummyIndex ];
+                        }
+                    }
+                if( dummyID > 0 ) {
+                    if( numRead == 5 ) {
+                        setMapObjectRaw( x, y, dummyID );
+                        }
+                    else {
+                        changeContained( x, y, slot, b, dummyID );
+                        }
+                    numSet++;
+                    }
+                }
+            }
+        skipTrackingMapChanges = false;
+        
+        fclose( dummyFile );
+        
+        
+        AppLog::infoF( "Restored %d dummy objects to map "
+                       "(%d skipped as stale)", numSet, numStale );
+        
+        remove( "mapDummyRecall.txt" );
+        
+        printf( "\n" );
+        }
+    }
+
+
+
+static void buildNaturalLists() {
+    int numObjects;
+    ObjectRecord **allObjects = getAllObjects( &numObjects );
+    
+    
+    // first, find all biomes
+    SimpleVector<int> biomeList;
+    
+    
+    for( int i=0; i<numObjects; i++ ) {
+        ObjectRecord *o = allObjects[i];
+        
+        if( o->mapChance > 0 ) {
+            
+            for( int j=0; j< o->numBiomes; j++ ) {
+                int b = o->biomes[j];
+                
+                if( biomeList.getElementIndex(b) == -1 ) {
+                    biomeList.push_back( b );
+                    }
+                }
+            }
+        
+        }
+
+
+    // manually controll order
+    useContentSettings();
+    SimpleVector<int> *biomeOrderList =
+        SettingsManager::getIntSettingMulti( "biomeOrder" );
+
+    SimpleVector<float> *biomeWeightList =
+        SettingsManager::getFloatSettingMulti( "biomeWeights" );
+    useMainSettings();
+
+    for( int i=0; i<biomeOrderList->size(); i++ ) {
+        int b = biomeOrderList->getElementDirect( i );
+        
+        if( biomeList.getElementIndex( b ) == -1 ) {
+            biomeOrderList->deleteElement( i );
+            biomeWeightList->deleteElement( i );
+            i--;
+            }
+        }
+    
+    // now add any discovered biomes to end of list
+    for( int i=0; i<biomeList.size(); i++ ) {
+        int b = biomeList.getElementDirect( i );
+        if( biomeOrderList->getElementIndex( b ) == -1 ) {
+            biomeOrderList->push_back( b );
+            // default weight
+            biomeWeightList->push_back( 0.1 );
+            }
+        }
+    
+    numBiomes = biomeOrderList->size();
+    biomes = biomeOrderList->getElementArray();
+    biomeWeights = biomeWeightList->getElementArray();
+    biomeCumuWeights = new float[ numBiomes ];
+    
+    biomeTotalWeight = 0;
+    for( int i=0; i<numBiomes; i++ ) {
+        biomeTotalWeight += biomeWeights[i];
+        biomeCumuWeights[i] = biomeTotalWeight;
+        }
+    
+    delete biomeOrderList;
+    delete biomeWeightList;
+
+
+    useContentSettings();
+    SimpleVector<int> *specialBiomeList =
+        SettingsManager::getIntSettingMulti( "specialBiomes" );
+    useMainSettings();
+
+
+    numSpecialBiomes = specialBiomeList->size();
+    specialBiomes = specialBiomeList->getElementArray();
+    
+    regularBiomeLimit = numBiomes - numSpecialBiomes;
+
+    delete specialBiomeList;
+
+    specialBiomeCumuWeights = new float[ numSpecialBiomes ];
+    
+    specialBiomeTotalWeight = 0;
+    for( int i=regularBiomeLimit; i<numBiomes; i++ ) {
+        specialBiomeTotalWeight += biomeWeights[i];
+        specialBiomeCumuWeights[i-regularBiomeLimit] = specialBiomeTotalWeight;
+        }
+
+
+    specialBiomeBandMode = 
+        SettingsManager::getIntSetting( "specialBiomeBandMode", 0 );
+    
+
+    useContentSettings();
+    
+    specialBiomeBandThickness = 
+        SettingsManager::getIntSetting( "specialBiomeBandThickness",
+                                        300 );
+    
+    SimpleVector<int> *specialBiomeOrderList =
+        SettingsManager::getIntSettingMulti( "specialBiomeBandOrder" );
+
+    specialBiomeBandOrder.push_back_other( specialBiomeOrderList );
+    
+    // look up biome index for each special biome
+    for( int i=0; i<specialBiomeBandOrder.size(); i++ ) {
+        int biomeNumber = specialBiomeBandOrder.getElementDirect( i );
+    
+        int biomeIndex = 0;
+
+        for( int j=0; j<numBiomes; j++ ) {
+            if( biomes[j] == biomeNumber ) {
+                biomeIndex = j;
+                break;
+                }
+            }
+        specialBiomeBandIndexOrder.push_back( biomeIndex );
+        }
+
+    delete specialBiomeOrderList;
+
+
+    int specialBiomeBandDefault = 
+        SettingsManager::getIntSetting( "specialBiomeBandDefault", 0 );
+    
+    // look up biome index
+    specialBiomeBandDefaultIndex = 0;
+    for( int j=0; j<numBiomes; j++ ) {
+        if( biomes[j] == specialBiomeBandDefault ) {
+            specialBiomeBandDefaultIndex = j;
+            break;
+            }
+        }
+    
+
+    SimpleVector<int> *specialBiomeBandYCenterList =
+        SettingsManager::getIntSettingMulti( "specialBiomeBandYCenter" );
+
+    useMainSettings();
+
+    specialBiomeBandYCenter.push_back_other( specialBiomeBandYCenterList );
+
+    delete specialBiomeBandYCenterList;
+
+
+    minActivePlayersForBirthlands = 
+        SettingsManager::getIntSetting( "minActivePlayersForBirthlands", 15 );
+    
+    polylingualNoHomeland = 
+        SettingsManager::getIntSetting( "polylingualNoHomeland", 1 );
+
+    
+
+    naturalMapIDs = new SimpleVector<int>[ numBiomes ];
+    naturalMapChances = new SimpleVector<float>[ numBiomes ];
+    totalChanceWeight = new float[ numBiomes ];
+
+    for( int j=0; j<numBiomes; j++ ) {
+        totalChanceWeight[j] = 0;
+        }
+    
+
+    CustomRandomSource phaseRandSource( randSeed );
+
+    
+    for( int i=0; i<numObjects; i++ ) {
+        ObjectRecord *o = allObjects[i];
+
+        if( strstr( o->description, "eveSecondaryLoc" ) != NULL ) {
+            eveSecondaryLocObjectIDs.push_back( o->id );
+            }
+        if( strstr( o->description, "eveHomeMarker" ) != NULL ) {
+            eveHomeMarkerObjectID = o->id;
+            }
+        
+
+
+        float p = o->mapChance;
+        if( p > 0 ) {
+            int id = o->id;
+            
+            allNaturalMapIDs.push_back( id );
+
+            char *gridPlacementLoc =
+                strstr( o->description, "gridPlacement" );
+
+            char *randPlacementLoc =
+                strstr( o->description, "randPlacement" );
+                
+            if( gridPlacementLoc != NULL ) {
+                // special grid placement
+                
+                int spacingX = 10;
+                int spacingY = 10;
+                int phaseX = 0;
+                int phaseY = 0;
+                
+                int numRead = sscanf( gridPlacementLoc, 
+                                      "gridPlacement%d,%d,p%d,p%d", 
+                                      &spacingX, &spacingY,
+                                      &phaseX, &phaseY );
+                if( numRead < 2 ) {
+                    // only X specified, square grid
+                    spacingY = spacingX;
+                    }
+                if( numRead < 4 ) {
+                    // only X specified, square grid
+                    phaseY = phaseX;
+                    }
+                
+                
+
+                if( strstr( o->description, "evePrimaryLoc" ) != NULL ) {
+                    evePrimaryLocObjectID = id;
+                    evePrimaryLocSpacingX = spacingX;
+                    evePrimaryLocSpacingY = spacingY;
+                    }
+
+                SimpleVector<int> permittedBiomes;
+                for( int b=0; b<o->numBiomes; b++ ) {
+                    permittedBiomes.push_back( 
+                        getBiomeIndex( o->biomes[ b ] ) );
+                    }
+
+                int wiggleScaleX = 4;
+                int wiggleScaleY = 4;
+                
+                if( spacingX > 12 ) {
+                    wiggleScaleX = spacingX / 3;
+                    }
+                if( spacingY > 12 ) {
+                    wiggleScaleY = spacingY / 3;
+                    }
+                
+                MapGridPlacement gp =
+                    { id, 
+                      spacingX, spacingY,
+                      phaseX, phaseY,
+                      //phaseRandSource.getRandomBoundedInt( 0, 
+                      //                                     spacingX - 1 ),
+                      //phaseRandSource.getRandomBoundedInt( 0, 
+                      //                                     spacingY - 1 ),
+                      wiggleScaleX,
+                      wiggleScaleY,
+                      permittedBiomes };
+                
+                gridPlacements.push_back( gp );
+                }
+            else if( randPlacementLoc != NULL ) {
+                // special random placement
+                
+                // don't actually place these now, do it on reseed
+                // but skip adding them to list of natural objects
+                }
+            else {
+                // regular fractal placement
+                
+                for( int j=0; j< o->numBiomes; j++ ) {
+                    int b = o->biomes[j];
+                    
+                    int bIndex = getBiomeIndex( b );
+                    naturalMapIDs[bIndex].push_back( id );
+                    naturalMapChances[bIndex].push_back( p );
+                    
+                    totalChanceWeight[bIndex] += p;
+                    }
+                }
+            }
+        }
+
+
+    for( int j=0; j<numBiomes; j++ ) {    
+        AppLog::infoF( 
+            "Biome %d:  Found %d natural objects with total weight %f",
+            biomes[j], naturalMapIDs[j].size(), totalChanceWeight[j] );
+        }
+    
+    delete [] allObjects;
+    }
+
+
+
+static void freeNaturalLists() {
+    delete [] biomes;
+    delete [] biomeWeights;
+    delete [] biomeCumuWeights;
+    delete [] specialBiomes;
+    delete [] specialBiomeCumuWeights;
+    
+    delete [] naturalMapIDs;
+    delete [] naturalMapChances;
+    delete [] totalChanceWeight;
+
+    allNaturalMapIDs.deleteAll();
+    
+    specialBiomeBandOrder.deleteAll();
+    specialBiomeBandIndexOrder.deleteAll();
+    specialBiomeBandYCenter.deleteAll();
+    
+    gridPlacements.deleteAll();
+    
+    eveSecondaryLocObjectIDs.deleteAll();
+    eveHomeMarkerObjectID = -1;
+    evePrimaryLocObjectID = -1;
+    }
+
+
+
 char initMap() {
 
     
@@ -4095,286 +4482,7 @@ char initMap() {
 
     
 
-    int numObjects;
-    ObjectRecord **allObjects = getAllObjects( &numObjects );
-    
-    
-    // first, find all biomes
-    SimpleVector<int> biomeList;
-    
-    
-    for( int i=0; i<numObjects; i++ ) {
-        ObjectRecord *o = allObjects[i];
-        
-        if( o->mapChance > 0 ) {
-            
-            for( int j=0; j< o->numBiomes; j++ ) {
-                int b = o->biomes[j];
-                
-                if( biomeList.getElementIndex(b) == -1 ) {
-                    biomeList.push_back( b );
-                    }
-                }
-            }
-        
-        }
-
-
-    // manually controll order
-    useContentSettings();
-    SimpleVector<int> *biomeOrderList =
-        SettingsManager::getIntSettingMulti( "biomeOrder" );
-
-    SimpleVector<float> *biomeWeightList =
-        SettingsManager::getFloatSettingMulti( "biomeWeights" );
-    useMainSettings();
-
-    for( int i=0; i<biomeOrderList->size(); i++ ) {
-        int b = biomeOrderList->getElementDirect( i );
-        
-        if( biomeList.getElementIndex( b ) == -1 ) {
-            biomeOrderList->deleteElement( i );
-            biomeWeightList->deleteElement( i );
-            i--;
-            }
-        }
-    
-    // now add any discovered biomes to end of list
-    for( int i=0; i<biomeList.size(); i++ ) {
-        int b = biomeList.getElementDirect( i );
-        if( biomeOrderList->getElementIndex( b ) == -1 ) {
-            biomeOrderList->push_back( b );
-            // default weight
-            biomeWeightList->push_back( 0.1 );
-            }
-        }
-    
-    numBiomes = biomeOrderList->size();
-    biomes = biomeOrderList->getElementArray();
-    biomeWeights = biomeWeightList->getElementArray();
-    biomeCumuWeights = new float[ numBiomes ];
-    
-    biomeTotalWeight = 0;
-    for( int i=0; i<numBiomes; i++ ) {
-        biomeTotalWeight += biomeWeights[i];
-        biomeCumuWeights[i] = biomeTotalWeight;
-        }
-    
-    delete biomeOrderList;
-    delete biomeWeightList;
-
-
-    useContentSettings();
-    SimpleVector<int> *specialBiomeList =
-        SettingsManager::getIntSettingMulti( "specialBiomes" );
-    useMainSettings();
-
-
-    numSpecialBiomes = specialBiomeList->size();
-    specialBiomes = specialBiomeList->getElementArray();
-    
-    regularBiomeLimit = numBiomes - numSpecialBiomes;
-
-    delete specialBiomeList;
-
-    specialBiomeCumuWeights = new float[ numSpecialBiomes ];
-    
-    specialBiomeTotalWeight = 0;
-    for( int i=regularBiomeLimit; i<numBiomes; i++ ) {
-        specialBiomeTotalWeight += biomeWeights[i];
-        specialBiomeCumuWeights[i-regularBiomeLimit] = specialBiomeTotalWeight;
-        }
-
-
-    specialBiomeBandMode = 
-        SettingsManager::getIntSetting( "specialBiomeBandMode", 0 );
-    
-
-    useContentSettings();
-    
-    specialBiomeBandThickness = 
-        SettingsManager::getIntSetting( "specialBiomeBandThickness",
-                                        300 );
-    
-    SimpleVector<int> *specialBiomeOrderList =
-        SettingsManager::getIntSettingMulti( "specialBiomeBandOrder" );
-
-    specialBiomeBandOrder.push_back_other( specialBiomeOrderList );
-    
-    // look up biome index for each special biome
-    for( int i=0; i<specialBiomeBandOrder.size(); i++ ) {
-        int biomeNumber = specialBiomeBandOrder.getElementDirect( i );
-    
-        int biomeIndex = 0;
-
-        for( int j=0; j<numBiomes; j++ ) {
-            if( biomes[j] == biomeNumber ) {
-                biomeIndex = j;
-                break;
-                }
-            }
-        specialBiomeBandIndexOrder.push_back( biomeIndex );
-        }
-
-    delete specialBiomeOrderList;
-
-
-    int specialBiomeBandDefault = 
-        SettingsManager::getIntSetting( "specialBiomeBandDefault", 0 );
-    
-    // look up biome index
-    specialBiomeBandDefaultIndex = 0;
-    for( int j=0; j<numBiomes; j++ ) {
-        if( biomes[j] == specialBiomeBandDefault ) {
-            specialBiomeBandDefaultIndex = j;
-            break;
-            }
-        }
-    
-
-    SimpleVector<int> *specialBiomeBandYCenterList =
-        SettingsManager::getIntSettingMulti( "specialBiomeBandYCenter" );
-
-    useMainSettings();
-
-    specialBiomeBandYCenter.push_back_other( specialBiomeBandYCenterList );
-
-    delete specialBiomeBandYCenterList;
-
-
-    minActivePlayersForBirthlands = 
-        SettingsManager::getIntSetting( "minActivePlayersForBirthlands", 15 );
-    
-    polylingualNoHomeland = 
-        SettingsManager::getIntSetting( "polylingualNoHomeland", 1 );
-
-    
-
-    naturalMapIDs = new SimpleVector<int>[ numBiomes ];
-    naturalMapChances = new SimpleVector<float>[ numBiomes ];
-    totalChanceWeight = new float[ numBiomes ];
-
-    for( int j=0; j<numBiomes; j++ ) {
-        totalChanceWeight[j] = 0;
-        }
-    
-
-    CustomRandomSource phaseRandSource( randSeed );
-
-    
-    for( int i=0; i<numObjects; i++ ) {
-        ObjectRecord *o = allObjects[i];
-
-        if( strstr( o->description, "eveSecondaryLoc" ) != NULL ) {
-            eveSecondaryLocObjectIDs.push_back( o->id );
-            }
-        if( strstr( o->description, "eveHomeMarker" ) != NULL ) {
-            eveHomeMarkerObjectID = o->id;
-            }
-        
-
-
-        float p = o->mapChance;
-        if( p > 0 ) {
-            int id = o->id;
-            
-            allNaturalMapIDs.push_back( id );
-
-            char *gridPlacementLoc =
-                strstr( o->description, "gridPlacement" );
-
-            char *randPlacementLoc =
-                strstr( o->description, "randPlacement" );
-                
-            if( gridPlacementLoc != NULL ) {
-                // special grid placement
-                
-                int spacingX = 10;
-                int spacingY = 10;
-                int phaseX = 0;
-                int phaseY = 0;
-                
-                int numRead = sscanf( gridPlacementLoc, 
-                                      "gridPlacement%d,%d,p%d,p%d", 
-                                      &spacingX, &spacingY,
-                                      &phaseX, &phaseY );
-                if( numRead < 2 ) {
-                    // only X specified, square grid
-                    spacingY = spacingX;
-                    }
-                if( numRead < 4 ) {
-                    // only X specified, square grid
-                    phaseY = phaseX;
-                    }
-                
-                
-
-                if( strstr( o->description, "evePrimaryLoc" ) != NULL ) {
-                    evePrimaryLocObjectID = id;
-                    evePrimaryLocSpacingX = spacingX;
-                    evePrimaryLocSpacingY = spacingY;
-                    }
-
-                SimpleVector<int> permittedBiomes;
-                for( int b=0; b<o->numBiomes; b++ ) {
-                    permittedBiomes.push_back( 
-                        getBiomeIndex( o->biomes[ b ] ) );
-                    }
-
-                int wiggleScaleX = 4;
-                int wiggleScaleY = 4;
-                
-                if( spacingX > 12 ) {
-                    wiggleScaleX = spacingX / 3;
-                    }
-                if( spacingY > 12 ) {
-                    wiggleScaleY = spacingY / 3;
-                    }
-                
-                MapGridPlacement gp =
-                    { id, 
-                      spacingX, spacingY,
-                      phaseX, phaseY,
-                      //phaseRandSource.getRandomBoundedInt( 0, 
-                      //                                     spacingX - 1 ),
-                      //phaseRandSource.getRandomBoundedInt( 0, 
-                      //                                     spacingY - 1 ),
-                      wiggleScaleX,
-                      wiggleScaleY,
-                      permittedBiomes };
-                
-                gridPlacements.push_back( gp );
-                }
-            else if( randPlacementLoc != NULL ) {
-                // special random placement
-                
-                // don't actually place these now, do it on reseed
-                // but skip adding them to list of natural objects
-                }
-            else {
-                // regular fractal placement
-                
-                for( int j=0; j< o->numBiomes; j++ ) {
-                    int b = o->biomes[j];
-                    
-                    int bIndex = getBiomeIndex( b );
-                    naturalMapIDs[bIndex].push_back( id );
-                    naturalMapChances[bIndex].push_back( p );
-                    
-                    totalChanceWeight[bIndex] += p;
-                    }
-                }
-            }
-        }
-
-
-    for( int j=0; j<numBiomes; j++ ) {    
-        AppLog::infoF( 
-            "Biome %d:  Found %d natural objects with total weight %f",
-            biomes[j], naturalMapIDs[j].size(), totalChanceWeight[j] );
-        }
-    
-    delete [] allObjects;
+    buildNaturalLists();
 
     
     skipRemovedObjectCleanup = 
@@ -4384,77 +4492,7 @@ char initMap() {
 
 
     
-    FILE *dummyFile = fopen( "mapDummyRecall.txt", "r" );
-    
-    if( dummyFile != NULL ) {
-        AppLog::info( "Found mapDummyRecall.txt file, restoring dummy objects "
-                      "on map" );
-        
-        skipTrackingMapChanges = true;
-        
-        int numRead = 5;
-        
-        int numSet = 0;
-        
-        int numStale = 0;
-
-        while( numRead == 5 || numRead == 7 ) {
-            
-            int x, y, parentID, dummyIndex, slot, b;
-            
-            char marker;            
-            
-            slot = -1;
-            b = 0;
-            
-            numRead = fscanf( dummyFile, "(%d,%d) %c %d %d [%d %d]\n", 
-                              &x, &y, &marker, &parentID, &dummyIndex,
-                              &slot, &b );
-            if( numRead == 5 || numRead == 7 ) {
-
-                if( dbLookTimeGet( x, y ) <= 0 ) {
-                    // stale area of map
-                    numStale++;
-                    continue;
-                    }                
-                
-                ObjectRecord *parent = getObject( parentID );
-                
-                int dummyID = -1;
-                
-                if( parent != NULL ) {
-                    
-                    if( marker == 'u' && parent->numUses-1 > dummyIndex ) {
-                        dummyID = parent->useDummyIDs[ dummyIndex ];
-                        }
-                    else if( marker == 'v' && 
-                             parent->numVariableDummyIDs > dummyIndex ) {
-                        dummyID = parent->variableDummyIDs[ dummyIndex ];
-                        }
-                    }
-                if( dummyID > 0 ) {
-                    if( numRead == 5 ) {
-                        setMapObjectRaw( x, y, dummyID );
-                        }
-                    else {
-                        changeContained( x, y, slot, b, dummyID );
-                        }
-                    numSet++;
-                    }
-                }
-            }
-        skipTrackingMapChanges = false;
-        
-        fclose( dummyFile );
-        
-        
-        AppLog::infoF( "Restored %d dummy objects to map "
-                       "(%d skipped as stale)", numSet, numStale );
-        
-        remove( "mapDummyRecall.txt" );
-        
-        printf( "\n" );
-        }
+    restoreMapDummies();
 
 
 
@@ -4679,6 +4717,238 @@ static void rememberDummy( FILE *inFile, int inX, int inY,
 
 
 
+static void stashMapDummies() {
+    
+    // iterate through DB and look for useDummy objects
+    // replace them with unused version object
+    // useDummy objects aren't real objects in objectBank,
+    // and their IDs may change in the future, so they're
+    // not safe to store in the map between server runs.
+    
+    DB_Iterator dbi;
+
+
+    DB_Iterator_init( &db, &dbi );
+
+    unsigned char key[16];
+
+    unsigned char value[4];
+
+
+    // keep list of x,y coordinates in map that need replacing
+    SimpleVector<int> xToPlace;
+    SimpleVector<int> yToPlace;
+
+    SimpleVector<int> idToPlace;
+    
+
+    // container slots that need replacing
+    SimpleVector<int> xContToCheck;
+    SimpleVector<int> yContToCheck;
+    SimpleVector<int> bContToCheck;
+    
+    
+    
+    FILE *dummyFile = fopen( "mapDummyRecall.txt", "w" );
+    
+    while( DB_Iterator_next( &dbi, key, value ) > 0 ) {
+
+        int s = valueToInt( &( key[8] ) );
+        int b = valueToInt( &( key[12] ) );
+       
+        if( s == 0 ) {
+            int id = valueToInt( value );
+    
+            if( id > 0 ) {
+            
+                ObjectRecord *mapO = getObject( id );
+            
+            
+                if( mapO != NULL ) {
+                    if( mapO->isUseDummy ) {
+                        int x = valueToInt( key );
+                        int y = valueToInt( &( key[4] ) );
+            
+                        xToPlace.push_back( x );
+                        yToPlace.push_back( y );
+                        idToPlace.push_back( mapO->useDummyParent );
+                        
+                        rememberDummy( dummyFile, x, y, mapO );
+                        }
+                    else if( mapO->isVariableDummy ) {
+                        int x = valueToInt( key );
+                        int y = valueToInt( &( key[4] ) );
+                    
+                        xToPlace.push_back( x );
+                        yToPlace.push_back( y );
+                        idToPlace.push_back( 
+                            mapO->variableDummyParent );
+                        
+                        rememberDummy( dummyFile, x, y, mapO );
+                        }
+                    }
+                }
+            }
+        else if( s == 2 ) {
+            int numSlots = valueToInt( value );
+            if( numSlots > 0 ) {
+                int x = valueToInt( key );
+                int y = valueToInt( &( key[4] ) );
+                xContToCheck.push_back( x );
+                yContToCheck.push_back( y );
+                bContToCheck.push_back( b );
+                }
+            }
+        }
+
+
+    for( int i=0; i<xToPlace.size(); i++ ) {
+        int x = xToPlace.getElementDirect( i );
+        int y = yToPlace.getElementDirect( i );
+    
+        setMapObjectRaw( x, y, idToPlace.getElementDirect( i ) );
+        }
+
+
+    int numContChanged = 0;
+
+    for( int i=0; i<xContToCheck.size(); i++ ) {
+        int x = xContToCheck.getElementDirect( i );
+        int y = yContToCheck.getElementDirect( i );
+        int b = bContToCheck.getElementDirect( i );
+
+        if( getMapObjectRaw( x, y ) != 0 ) {
+
+            int numCont;
+            int *cont = getContainedRaw( x, y, &numCont, b );
+        
+            char anyChanged = false;
+
+            for( int c=0; c<numCont; c++ ) {
+
+                char subCont = false;
+            
+                if( cont[c] < 0 ) {
+                    cont[c] *= -1;
+                    subCont = true;
+                    }
+            
+                ObjectRecord *contObj = getObject( cont[c] );
+            
+                if( contObj != NULL ) {
+                    if( contObj->isUseDummy ) {
+                        cont[c] = contObj->useDummyParent;
+                        rememberDummy( dummyFile, x, y, contObj, c, b );
+                    
+                        anyChanged = true;
+                        numContChanged ++;
+                        }
+                    else if( contObj->isVariableDummy ) {
+                        cont[c] = contObj->variableDummyParent;
+                        rememberDummy( dummyFile, x, y, contObj, c, b );
+                    
+                        anyChanged = true;
+                        numContChanged ++;
+                        }
+                    }
+           
+                if( subCont ) {
+                    cont[c] *= -1;
+                    }
+                }
+        
+            if( anyChanged ) {
+                setContained( x, y, numCont, cont, b );
+                }
+        
+            delete [] cont;
+            }
+        }
+            
+    if( dummyFile != NULL ) {
+        fclose( dummyFile );
+        }
+    
+    AppLog::infoF(
+        "...%d useDummy/variable objects present that were changed "
+        "back into their unused parent.",
+        xToPlace.size() );
+    AppLog::infoF( 
+        "...%d contained useDummy/variable objects present and changed "
+        "back to usused parent.",
+        numContChanged );
+    }
+
+
+
+void mapPrepareDataReload() {
+    if( dbOpen ) {
+        skipTrackingMapChanges = true;
+        stashMapDummies();
+        skipTrackingMapChanges = false;
+        }
+    
+    // these hold transitions from the banks about to be freed
+    liveDecayQueue.clear();
+    liveDecayRecordPresentHashTable.clear();
+    liveDecayRecordLastLookTimeHashTable.clear();
+    liveMovementEtaTimes.clear();
+    liveMovements.clear();
+    }
+
+
+
+void mapFinishDataReload() {
+    initDBCaches();
+    
+    restoreMapDummies();
+
+    if( ! skipRemovedObjectCleanup ) {
+        cleanMap();
+        }
+    
+    freeNaturalLists();
+    buildNaturalLists();
+    
+    initDBCaches();
+    initBiomeCache();
+    mapCacheClear();
+    
+
+    int newNumSpeechPipes = getMaxSpeechPipeIndex() + 1;
+    
+    if( newNumSpeechPipes > numSpeechPipes ) {
+        SimpleVector<GridPos> *newIn = 
+            new SimpleVector<GridPos>[ newNumSpeechPipes ];
+        SimpleVector<GridPos> *newOut = 
+            new SimpleVector<GridPos>[ newNumSpeechPipes ];
+        
+        for( int i=0; i<numSpeechPipes; i++ ) {
+            newIn[i].push_back_other( &( speechPipesIn[i] ) );
+            newOut[i].push_back_other( &( speechPipesOut[i] ) );
+            }
+        delete [] speechPipesIn;
+        delete [] speechPipesOut;
+        
+        speechPipesIn = newIn;
+        speechPipesOut = newOut;
+        numSpeechPipes = newNumSpeechPipes;
+        }
+    
+
+    int numTriggers = getNumGlobalTriggers();
+    
+    while( globalTriggerStates.size() < numTriggers ) {
+        GlobalTriggerState s;
+        globalTriggerStates.push_back( s );
+        }
+    while( globalTriggerStates.size() > numTriggers ) {
+        globalTriggerStates.deleteElement( globalTriggerStates.size() - 1 );
+        }
+    }
+
+
+
 void freeMap( char inSkipCleanup ) {
     if( mapChangeLogFile != NULL ) {
         fclose( mapChangeLogFile );
@@ -4698,172 +4968,15 @@ void freeMap( char inSkipCleanup ) {
     if( dbOpen && ! inSkipCleanup ) {
         
         AppLog::infoF( "Cleaning up map database on server shutdown." );
-        
-        // iterate through DB and look for useDummy objects
-        // replace them with unused version object
-        // useDummy objects aren't real objects in objectBank,
-        // and their IDs may change in the future, so they're
-        // not safe to store in the map between server runs.
-        
-        DB_Iterator dbi;
-    
-    
-        DB_Iterator_init( &db, &dbi );
-    
-        unsigned char key[16];
-    
-        unsigned char value[4];
 
-
-        // keep list of x,y coordinates in map that need replacing
-        SimpleVector<int> xToPlace;
-        SimpleVector<int> yToPlace;
-
-        SimpleVector<int> idToPlace;
-        
-
-        // container slots that need replacing
-        SimpleVector<int> xContToCheck;
-        SimpleVector<int> yContToCheck;
-        SimpleVector<int> bContToCheck;
-        
-        
         int skipUseDummyCleanup = 
             SettingsManager::getIntSetting( "skipUseDummyCleanup", 0 );
         
         
 
         
-        if( !skipUseDummyCleanup ) {    
-            
-            FILE *dummyFile = fopen( "mapDummyRecall.txt", "w" );
-            
-            while( DB_Iterator_next( &dbi, key, value ) > 0 ) {
-        
-                int s = valueToInt( &( key[8] ) );
-                int b = valueToInt( &( key[12] ) );
-       
-                if( s == 0 ) {
-                    int id = valueToInt( value );
-            
-                    if( id > 0 ) {
-                    
-                        ObjectRecord *mapO = getObject( id );
-                    
-                    
-                        if( mapO != NULL ) {
-                            if( mapO->isUseDummy ) {
-                                int x = valueToInt( key );
-                                int y = valueToInt( &( key[4] ) );
-                    
-                                xToPlace.push_back( x );
-                                yToPlace.push_back( y );
-                                idToPlace.push_back( mapO->useDummyParent );
-                                
-                                rememberDummy( dummyFile, x, y, mapO );
-                                }
-                            else if( mapO->isVariableDummy ) {
-                                int x = valueToInt( key );
-                                int y = valueToInt( &( key[4] ) );
-                            
-                                xToPlace.push_back( x );
-                                yToPlace.push_back( y );
-                                idToPlace.push_back( 
-                                    mapO->variableDummyParent );
-                                
-                                rememberDummy( dummyFile, x, y, mapO );
-                                }
-                            }
-                        }
-                    }
-                else if( s == 2 ) {
-                    int numSlots = valueToInt( value );
-                    if( numSlots > 0 ) {
-                        int x = valueToInt( key );
-                        int y = valueToInt( &( key[4] ) );
-                        xContToCheck.push_back( x );
-                        yContToCheck.push_back( y );
-                        bContToCheck.push_back( b );
-                        }
-                    }
-                }
-        
-
-            for( int i=0; i<xToPlace.size(); i++ ) {
-                int x = xToPlace.getElementDirect( i );
-                int y = yToPlace.getElementDirect( i );
-            
-                setMapObjectRaw( x, y, idToPlace.getElementDirect( i ) );
-                }
-
-        
-            int numContChanged = 0;
-        
-            for( int i=0; i<xContToCheck.size(); i++ ) {
-                int x = xContToCheck.getElementDirect( i );
-                int y = yContToCheck.getElementDirect( i );
-                int b = bContToCheck.getElementDirect( i );
-        
-                if( getMapObjectRaw( x, y ) != 0 ) {
-
-                    int numCont;
-                    int *cont = getContainedRaw( x, y, &numCont, b );
-                
-                    char anyChanged = false;
-
-                    for( int c=0; c<numCont; c++ ) {
-
-                        char subCont = false;
-                    
-                        if( cont[c] < 0 ) {
-                            cont[c] *= -1;
-                            subCont = true;
-                            }
-                    
-                        ObjectRecord *contObj = getObject( cont[c] );
-                    
-                        if( contObj != NULL ) {
-                            if( contObj->isUseDummy ) {
-                                cont[c] = contObj->useDummyParent;
-                                rememberDummy( dummyFile, x, y, contObj, c, b );
-                            
-                                anyChanged = true;
-                                numContChanged ++;
-                                }
-                            else if( contObj->isVariableDummy ) {
-                                cont[c] = contObj->variableDummyParent;
-                                rememberDummy( dummyFile, x, y, contObj, c, b );
-                            
-                                anyChanged = true;
-                                numContChanged ++;
-                                }
-                            }
-                   
-                        if( subCont ) {
-                            cont[c] *= -1;
-                            }
-                        }
-                
-                    if( anyChanged ) {
-                        setContained( x, y, numCont, cont, b );
-                        }
-                
-                    delete [] cont;
-                    }
-                }
-                    
-            if( dummyFile != NULL ) {
-                fclose( dummyFile );
-                }
-            
-            AppLog::infoF(
-                "...%d useDummy/variable objects present that were changed "
-                "back into their unused parent.",
-                xToPlace.size() );
-            AppLog::infoF( 
-                "...%d contained useDummy/variable objects present and changed "
-                "back to usused parent.",
-                numContChanged );
+        if( !skipUseDummyCleanup ) {
+            stashMapDummies();
             }
         else {
             AppLog::info( "Skipping use dummy cleanup." );
@@ -4940,18 +5053,7 @@ void freeMap( char inSkipCleanup ) {
     writeEveLocation();
     writeRecentPlacements();
 
-    delete [] biomes;
-    delete [] biomeWeights;
-    delete [] biomeCumuWeights;
-    delete [] specialBiomes;
-    delete [] specialBiomeCumuWeights;
-    
-    delete [] naturalMapIDs;
-    delete [] naturalMapChances;
-    delete [] totalChanceWeight;
-
-    
-    allNaturalMapIDs.deleteAll();
+    freeNaturalLists();
 
     liveDecayQueue.clear();
     liveDecayRecordPresentHashTable.clear();

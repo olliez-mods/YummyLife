@@ -23,6 +23,9 @@
 // must do this before SDL include to prevent WinMain linker errors on win32
 int mainFunction( int inArgCount, char **inArgs );
 
+// Windows: set by relaunchGame for the copy it starts
+#define RELAUNCH_WAIT_PID_VAR "MG_RELAUNCH_WAIT_PID"
+
 int main( int inArgCount, char **inArgs ) {
     return mainFunction( inArgCount, inArgs );
     }
@@ -1702,6 +1705,26 @@ static void redirectStdioToFile( const char *inFileName, FILE *inStream ) {
 int mainFunction( int inNumArgs, char **inArgs ) {
 
 #ifdef WIN32
+
+    // started by relaunchGame, which opens us before its own window has
+    // closed, and a second window opened alongside can come up tiny
+    char waitPIDString[32];
+    
+    if( GetEnvironmentVariableA( RELAUNCH_WAIT_PID_VAR, waitPIDString,
+                                 sizeof( waitPIDString ) ) > 0 ) {
+        
+        SetEnvironmentVariableA( RELAUNCH_WAIT_PID_VAR, NULL );
+        
+        HANDLE oldProcess = 
+            OpenProcess( SYNCHRONIZE, FALSE, 
+                         strtoul( waitPIDString, NULL, 10 ) );
+        
+        if( oldProcess != NULL ) {
+            WaitForSingleObject( oldProcess, 10000 );
+            CloseHandle( oldProcess );
+            }
+        }
+
 
 
     HMODULE hShcore = LoadLibrary( _T( "shcore.dll" ) );
@@ -5972,39 +5995,69 @@ char runSteamGateClient() {
 
 #include <unistd.h>
 #include <stdarg.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
 
 char relaunchGame() {
-    // Gatekeeper on 10.12 prevents relaunch from working
-    // to be safe, just have user manually relaunch on Mac
-    return false;
+    // Gatekeeper can run us from a translocated copy, so relaunch the bundle
+    // we're actually running from instead of guessing its name
+    uint32_t pathSize = 0;
+    _NSGetExecutablePath( NULL, &pathSize );
+
+    char *exePath = new char[ pathSize + 1 ];
     
-    /*
-    char *launchTarget = 
-        autoSprintf( "%s_$d%s", getAppName(), 
-                     getAppVersion(), macLaunchExtension );
+    char resolvedPath[ PATH_MAX ];
     
-    AppLog::infoF( "Relaunching game %s", launchTarget );
+    char found = 
+        _NSGetExecutablePath( exePath, &pathSize ) == 0 &&
+        realpath( exePath, resolvedPath ) != NULL;
     
-    int forkValue = fork();
+    delete [] exePath;
+    
+    if( ! found ) {
+        AppLog::error( "Relaunch failed:  could not find our executable" );
+        return false;
+        }
+
+    // the last .app/ in the path is our bundle, no bundle means a bare
+    // binary that we can run directly
+    char *bundleEnd = NULL;
+    char *search = strstr( resolvedPath, ".app/" );
+    
+    while( search != NULL ) {
+        bundleEnd = search;
+        search = strstr( &( search[1] ), ".app/" );
+        }
+
+    // wait for this copy to close its window before the new one opens
+    const char *command = "sleep 1; exec \"$1\"";
+
+    if( bundleEnd != NULL ) {
+        bundleEnd[4] = '\0';
+        command = "sleep 1; exec open -n \"$1\"";
+        }
+
+    AppLog::infoF( "Relaunching game %s", resolvedPath );
+
+    pid_t forkValue = fork();
+
+    if( forkValue < 0 ) {
+        AppLog::error( "Relaunch failed:  fork failed" );
+        return false;
+        }
 
     if( forkValue == 0 ) {
-        // we're in child process, so exec command
-        char *arguments[4] = { (char*)"open", (char*)"-n",
-                               launchTarget, NULL };        
-
-        execvp( "open", arguments );
-        // we'll never return from this call
+        // own session, so it outlives us
+        setsid();
         
-        // small memory leak here, but okay
-        delete [] launchTarget;
+        execl( "/bin/sh", "sh", "-c", command, "sh", resolvedPath, 
+               (char*)NULL );
+        _exit( 1 );
         }
-    
-    delete [] launchTarget;
-    
+
     printf( "Returning from relaunching game, exiting this process\n" );
     exit( 0 );
     return true;
-    */
     }
 
 
@@ -6021,23 +6074,45 @@ char runSteamGateClient() {
 #include <process.h>
 
 char relaunchGame() {
-    // re-launching doesn't always work on Windows
-    // for some reason, new window ends up tiny after relaunch?
+    char exePath[ MAX_PATH ];
     
-    // to be safe, have user manually re-launch on Windows too
-    return false;
+    DWORD pathLength = GetModuleFileNameA( NULL, exePath, MAX_PATH );
     
+    if( pathLength == 0 || pathLength >= MAX_PATH ) {
+        AppLog::error( "Relaunch failed:  could not find our executable" );
+        return false;
+        }
+    
+    AppLog::infoF( "Relaunching game %s", exePath );
 
-    char *launchTarget = 
-        autoSprintf( "%s%s", getAppName(), winLaunchExtension );
+    // the new copy waits for this one to close, see mainFunction
+    char *pidString = autoSprintf( "%lu", GetCurrentProcessId() );
+    SetEnvironmentVariableA( RELAUNCH_WAIT_PID_VAR, pidString );
+    delete [] pidString;
     
-    AppLog::infoF( "Relaunching game %s", launchTarget );
+    STARTUPINFOA startInfo;
+    ZeroMemory( &startInfo, sizeof( startInfo ) );
+    startInfo.cb = sizeof( startInfo );
 
-    char *arguments[2] = { (char*)launchTarget, NULL };
+    PROCESS_INFORMATION processInfo;
     
-    _spawnvp( _P_NOWAIT, launchTarget, arguments );
+    char *commandLine = autoSprintf( "\"%s\"", exePath );
 
-    delete [] launchTarget;
+    BOOL started = CreateProcessA( exePath, commandLine, NULL, NULL, FALSE,
+                                   0, NULL, NULL, &startInfo, &processInfo );
+    
+    delete [] commandLine;
+    
+    SetEnvironmentVariableA( RELAUNCH_WAIT_PID_VAR, NULL );
+
+    if( ! started ) {
+        AppLog::errorF( "Relaunch failed:  CreateProcess error %lu",
+                        GetLastError() );
+        return false;
+        }
+    
+    CloseHandle( processInfo.hThread );
+    CloseHandle( processInfo.hProcess );
     
     printf( "Returning from relaunching game, exiting this process\n" );
     exit( 0 );

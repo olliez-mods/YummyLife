@@ -40,6 +40,12 @@ char initMap();
 void freeMap( char inSkipCleanup = false );
 
 
+// YummyLife:  call around freeing and reloading the object, category and
+// transition banks while the server runs
+void mapPrepareDataReload();
+void mapFinishDataReload();
+
+
 // loads seed from file, or generates a new one and saves it to file
 void reseedMap( char inForceFresh );
 

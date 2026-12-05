@@ -1812,6 +1812,8 @@ typedef enum messageType {
     ROCKET_RIDE,
     ROCKET_ACCOUNT,
     PONG,
+    DATA_RELOAD_START,
+    DATA_RELOAD_END,
     COMPRESSED_MESSAGE,
     UNKNOWN
     } messageType;
@@ -1994,6 +1996,13 @@ messageType getMessageType( char *inMessage ) {
     else if( strcmp( copy, "RA" ) == 0 ) {
         returnValue = ROCKET_ACCOUNT;
         }
+    // YummyLife: DRST and DREND
+    else if( strcmp( copy, "DRST" ) == 0 ) {
+        returnValue = DATA_RELOAD_START;
+        }
+    else if( strcmp( copy, "DREND" ) == 0 ) {
+        returnValue = DATA_RELOAD_END;
+        }
     
     delete [] copy;
     return returnValue;
@@ -2023,6 +2032,15 @@ int pendingCMDecompressedSize = 0;
 SimpleVector<char*> readyPendingReceivedMessages;
 
 static double lastServerMessageReceiveTime = 0;
+
+
+// YummyLife:  between the server's DRST and DREND it is reloading game data
+// and sends nothing, so we hold input and don't call the connection broken
+static char serverDataReloading = false;
+static double serverDataReloadStartTime = 0;
+
+// give up on a reload that never finishes
+#define DATA_RELOAD_TIMEOUT 120
 
 // while player action pending, measure largest gap between sequential 
 // server messages
@@ -2208,7 +2226,9 @@ char *getNextServerMessage() {
                 else if( t == MAP_CHUNK ||
                          t == PONG ||
                          t == FLIGHT_DEST ||
-                         t == PHOTO_SIGNATURE ) {
+                         t == PHOTO_SIGNATURE ||
+                         t == DATA_RELOAD_START ||
+                         t == DATA_RELOAD_END ) {
                     // map chunks are followed by compressed data
                     // they cannot be queued
                     
@@ -12249,6 +12269,26 @@ void LivingLifePage::draw( doublePair inViewCenter,
         PageComponent::base_draw( inViewCenter, inViewSize );
         }
 
+    if( serverDataReloading ) {
+        setDrawColor( 0, 0, 0, 0.75 );
+        drawSquare( lastScreenViewCenter, inViewSize );
+        
+        doublePair pos = lastScreenViewCenter;
+        pos.y += 20;
+        
+        setDrawColor( 1, 1, 1, 1 );
+        mainFont->drawString( 
+            translateWithDefault( "serverReloadingData",
+                                  "SERVER IS RELOADING GAME DATA" ),
+            pos, alignCenter );
+        
+        pos.y -= 50;
+        mainFont->drawString( 
+            translateWithDefault( "serverReloadingDataSub",
+                                  "THE GAME WILL RESTART AND REJOIN" ),
+            pos, alignCenter );
+        }
+
     if( showFPS ) {
         timeMeasures[2] += game_getCurrentTime() - drawStartTime;
         }
@@ -15329,11 +15369,17 @@ void LivingLifePage::step() {
         sendToServerSocket( pingMessage );
         delete [] pingMessage;
         }
-    else if( playerActionPending &&
-             ourObject != NULL &&
-             curTime - ourObject->pendingActionAnimationStartTime > 5 &&
-             curTime - lastServerMessageReceiveTime > 10 &&
-             ! waitingForPong ) {
+    else if( ( serverDataReloading &&
+               curTime - serverDataReloadStartTime > DATA_RELOAD_TIMEOUT )
+             ||
+             ( ! serverDataReloading &&
+               playerActionPending &&
+               ourObject != NULL &&
+               curTime - ourObject->pendingActionAnimationStartTime > 5 &&
+               curTime - lastServerMessageReceiveTime > 10 &&
+               ! waitingForPong ) ) {
+        serverDataReloading = false;
+
         // we're waiting for a response from the server, and
         // we haven't heard ANYTHING from the server in a long time
         // a full, two-way network connection break
@@ -22454,6 +22500,27 @@ void LivingLifePage::step() {
                 pongDeltaTime = game_getCurrentTime() - pingSentTime;
                 }
             }
+        // YummyLife: DATA_RELOAD_START and DATA_RELOAD_END
+        else if( type == DATA_RELOAD_START ) {
+            serverDataReloading = true;
+            serverDataReloadStartTime = game_getCurrentTime();
+            }
+        else if( type == DATA_RELOAD_END ) {
+            // relaunch to load the new data, then rejoin this life
+            FILE *rejoinFile = fopen( REJOIN_AFTER_RELOAD_FILE, "w" );
+            
+            if( rejoinFile != NULL ) {
+                fprintf( rejoinFile, "%s %d %d", 
+                         serverIP, serverPort, (int)usingCustomServer );
+                fclose( rejoinFile );
+                }
+            
+            // replaces this process, so returning means it failed
+            relaunchGame();
+            
+            serverDataReloading = false;
+            setSignal( "relaunchFailed" );
+            }
         else if( type == NAMES ) {
             int numLines;
             char **lines = split( message, "\n", &numLines );
@@ -24697,6 +24764,8 @@ void LivingLifePage::makeActive( char inFresh ) {
     showPing = false;
     
     waitForFrameMessages = false;
+    
+    serverDataReloading = false;
 
     serverSocketConnected = false;
     serverSocketHardFail = false;
@@ -25924,7 +25993,7 @@ char LivingLifePage::hetuwMinitechLookupClick( float inX, float inY ) {
 
 
 void LivingLifePage::pointerDown( float inX, float inY ) {
-    if( ! mBanksReady ) {
+    if( ! mBanksReady || serverDataReloading ) {
         return;
         }
 
@@ -27637,7 +27706,7 @@ void LivingLifePage::pointerDrag( float inX, float inY ) {
 
 
 void LivingLifePage::pointerUp( float inX, float inY ) {
-    if( ! mBanksReady ) {
+    if( ! mBanksReady || serverDataReloading ) {
         return;
         }
 
@@ -27858,7 +27927,7 @@ static char commandTyped( char *inTyped, const char *inCommandTransKey,
 
 
 void LivingLifePage::keyDown( unsigned char inASCII ) {
-    if( ! mBanksReady ) {
+    if( ! mBanksReady || serverDataReloading ) {
         return;
         }
 
@@ -28727,7 +28796,7 @@ void LivingLifePage::keyDown( unsigned char inASCII ) {
 static std::string chatHistoryDraft;
 
 void LivingLifePage::specialKeyDown( int inKeyCode ) {
-    if( ! mBanksReady ) {
+    if( ! mBanksReady || serverDataReloading ) {
         return;
         }
 

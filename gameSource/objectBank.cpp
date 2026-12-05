@@ -73,6 +73,9 @@ static SimpleVector<int> allPossibleDeathMarkerIDs;
 
 static SimpleVector<int> allPossibleFoodIDs;
 
+// every biome any object uses, sorted, filled by getAllBiomes
+static SimpleVector<int> biomeCache;
+
 
 static SimpleVector<TapoutRecord> tapoutRecords;
 
@@ -3467,7 +3470,17 @@ void freeObjectBank() {
             }
         }
     toolSetRecords.deleteAll();
-    
+
+    // so the banks can be loaded again in the same run
+    records.deleteAll();
+    tapoutRecords.deleteAll();
+    globalTriggers.deleteAll();
+    biomeCache.deleteAll();
+    maxFoodValue = 0;
+    maxWideRadius = 0;
+    maxSpeechPipeIndex = 0;
+    defaultObjectID = -1;
+    yummyItemsBeginID = -1;
     }
 
 
@@ -6676,7 +6689,6 @@ int compareBiomeInt( const void *inA, const void *inB ) {
 
 
 
-static SimpleVector<int> biomeCache;
 
 
 void getAllBiomes( SimpleVector<int> *inVectorToFill ) {
