@@ -54,6 +54,8 @@ static int toldMicOff = -1;                  // what the service last heard
 static bool toldTooYoung = false;
 static long sentBefore = 0;
 static double nextRequest = 0;
+static int waitedForToken = 0;               // answers in a row that were only "wait"
+static const int WAITS_BEFORE_SAYING = 4;
 static double nextNearby = 0;
 static std::string secret;
 static std::string secretHash;
@@ -247,6 +249,7 @@ void toggle() {
     SettingsManager::setSetting( "yumVoiceOn", on ? 1 : 0 );
     lastSaid = "";
     problem = false;
+    waitedForToken = 0;
     if( on ) {
         nextRequest = 0;
         say( "On" );
@@ -313,6 +316,7 @@ void onBirth() {
     alive = true;
     talkKey = false;
     toldTooYoung = false;
+    waitedForToken = 0;
     nextRequest = game_getCurrentTime() + BIRTH_SECONDS;
     }
 
@@ -331,6 +335,7 @@ void onToken( const std::string &inToken, const std::string &inHost, int inPort 
         net = new VoiceNet( audioArrived );
         }
     nextRequest = game_getCurrentTime() + RENEW_SECONDS;
+    waitedForToken = 0;
     net->connect( inHost, inPort, inToken, secret );
     }
 
@@ -342,6 +347,11 @@ void onDenied( const std::string &inCode, const std::string &inText ) {
     AppLog::infoF( "Voice: Phex refused a token: %s (%s)", inCode.c_str(), inText.c_str() );
     if( inCode == "waiting" || inCode == "too_soon" || inCode == "no_life" ) {
         nextRequest = game_getCurrentTime() + RETRY_SECONDS;
+        // normal for a few seconds after birth, but not for minutes
+        if( ++waitedForToken >= WAITS_BEFORE_SAYING ) {
+            problem = true;
+            say( inText + " (" + inCode + ")" );
+            }
         return;
         }
     nextRequest = game_getCurrentTime() + REFUSED_SECONDS;
