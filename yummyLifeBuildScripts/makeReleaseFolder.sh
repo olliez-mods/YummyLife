@@ -96,7 +96,7 @@ done
 if [ "$PLATFORM" = windows ] && [ ! -f SDL-1.2.15/bin/SDL.dll ]; then
   # Linux/Docker only: on macOS setup-libs.sh gets SDL from Homebrew, no DLL
   echo "$0: SDL-1.2.15/bin/SDL.dll is missing, a standalone folder must ship one" >&2
-  echo "  cd yummyLifeBuildScripts && ./setup-libs.sh" >&2
+  echo "  ./yummyLifeBuildScripts/setup-libs.sh" >&2
   exit 1
 fi
 

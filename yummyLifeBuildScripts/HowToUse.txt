@@ -33,7 +33,7 @@ Building for macOS:
 macOS builds can only be made on an actual Mac, no container or WSL can do it,
 so there is no docker-compose pattern for it. On a Mac, skip docker entirely:
 1. Install Homebrew if you don't have it: https://brew.sh
-2. Run the setup script natively from this folder:  "./setup-libs.sh"
+2. Run the setup script natively, from the repo root or this folder:  "./yummyLifeBuildScripts/setup-libs.sh"
    (this installs cmake, sdl12-compat and openssl@3 through brew and downloads
     the header-only libraries, it skips the Windows-only prebuilts)
 3. Run the build script from the YummyLife folder:  "cd .. && ./build.sh"

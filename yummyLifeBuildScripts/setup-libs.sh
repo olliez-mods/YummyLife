@@ -1,8 +1,8 @@
 #!/bin/bash
 set -e
 
-# This script expects to be run from the 'yummyLifeBuildScripts/' directory
-cd ../
+# Works from the repo root, from yummyLifeBuildScripts/, or from anywhere else
+cd "$(dirname "$0")/.."
 
 # macOS gets a different set of libraries: SDL and OpenSSL come from Homebrew
 # instead of the Windows cross-compiling prebuilts, and it has curl but no wget.
