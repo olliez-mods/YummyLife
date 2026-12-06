@@ -61,7 +61,7 @@ static const int MAX_CONCEALED = 3;
 static const int FORGET_AFTER = SAMPLE_RATE * 30;
 static const int MAX_MIX = 4800;
 static const int SPEAKING_HOLD = SAMPLE_RATE / 5; // rides over short gaps
-static const int MAX_VOLUME = 200;
+static const int MAX_VOLUME = 300;
 static const int MIN_SENSITIVITY = 25;
 static const int MAX_SENSITIVITY = 400;
 static const int DEFAULT_THRESHOLD = 40;
@@ -309,6 +309,18 @@ static bool nextFrame( Speaker &s, int inWanted ) {
     }
 
 
+// rounds off peaks, so boosted voices do not crackle
+static float softLimit( float inValue ) {
+    const float KNEE = 24000, ROOM = 32767 - KNEE;
+    float size = fabsf( inValue );
+    if( size <= KNEE ) {
+        return inValue;
+        }
+    return copysignf( KNEE + ROOM * tanhf( ( size - KNEE ) / ROOM ), inValue );
+    }
+
+
+
 // inCount stereo frames
 static void mixSpeakers( opus_int16 *outSamples, int inCount ) {
     float mix[MAX_MIX * 2];
@@ -353,8 +365,7 @@ static void mixSpeakers( opus_int16 *outSamples, int inCount ) {
 
     float master = volumePercent / 100.0f;
     for( int i = 0; i < inCount * 2; i++ ) {
-        float value = mix[i] * master;
-        outSamples[i] = (opus_int16)( value > 32767 ? 32767 : value < -32768 ? -32768 : value );
+        outSamples[i] = (opus_int16)softLimit( mix[i] * master );
         }
     }
 

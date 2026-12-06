@@ -4,6 +4,9 @@
 #include "voiceAudio.h"
 #include "hetuwmod.h"
 #include "hetuwFont.h"
+#include "musicPlayer.h"
+#include "objectBank.h"
+#include "soundBank.h"
 
 #include <algorithm>
 #include <functional>
@@ -16,21 +19,23 @@
 #include "minorGems/game/game.h"
 #include "minorGems/game/gameGraphics.h"
 #include "minorGems/game/drawUtils.h"
+#include "minorGems/util/SettingsManager.h"
 
 using json = nlohmann::json;
 
 extern doublePair lastScreenViewCenter;
+extern float musicLoudness;
 
 namespace VoicePanel {
 
 // sizes before scaling
 static const double WIDTH = 1080;
-static const double HEIGHT = 600;
+static const double HEIGHT = 660;
 static const double ROW = 32;
 static const int ROWS = 10;
 static const int PLAYER_ROWS = 12;           // headings included
 static const int SERVER_PAGE = 50;           // must be a multiple of ROWS
-static const int MIC_ROWS = 5;
+static const int MIC_ROWS = 4;
 static const int THRESHOLD_STEP = 5;
 static const int VOLUME_STEP = 10;
 static const int SENSITIVITY_STEP = 25;
@@ -57,6 +62,7 @@ static int page = 0;
 static std::vector<VoiceChat::Person> people; // in sight, for the Players tab
 static double lookedAt = 0;
 static std::vector<std::string> mics;        // for the Audio tab
+static SoundUsage testSound = blankSoundUsage;
 static double requestedAt = 0;
 
 static json status;                          // null until the server sends it
@@ -329,16 +335,22 @@ static void button( const std::string &inLabel, double inX, double inY, double i
     }
 
 
-static void muteButton( const std::string &inAccount, double inY, bool inMuted ) {
-    const char *type = inMuted ? "unmute" : "mute";
-    button( "", 852, inY, 40, [type, inAccount]() { act( type, inAccount ); } );
+static void speakerButton( double inX, double inY, bool inMuted,
+                           std::function<void()> inAction ) {
+    button( "", inX, inY, 40, inAction );
     if( inMuted ) {
         setDrawColor( 0.35f, 0.1f, 0.1f, 1 );
-        box( 852, inY - 13, 40, 26 );
+        box( inX, inY - 13, 40, 26 );
         }
     setDrawColor( 1, 1, 1, 1 );
-    VoiceChat::drawSpeaker( at( 872, inY ), 0.7 * unit, false, inMuted, false );
+    VoiceChat::drawSpeaker( at( inX + 20, inY ), 0.7 * unit, false, inMuted, false );
     setDrawColor( 1, 1, 1, 1 );
+    }
+
+
+static void muteButton( const std::string &inAccount, double inY, bool inMuted ) {
+    const char *type = inMuted ? "unmute" : "mute";
+    speakerButton( 852, inY, inMuted, [type, inAccount]() { act( type, inAccount ); } );
     }
 
 
@@ -625,57 +637,170 @@ static void drawMeter( double inY ) {
     }
 
 
+static void playTestSound() {
+    if( testSound.numSubSounds > 0 ) {
+        doublePair center = { 0, 0 };
+        playSound( testSound, center );
+        }
+    }
+
+
+// a person's use sound, as the settings page picks
+static void keepTestSound() {
+    for( int i = 0; i < 10 && testSound.numSubSounds == 0; i++ ) {
+        int id = getRandomPersonObject();
+        if( id <= 0 ) {
+            continue;
+            }
+        ObjectRecord *person = getObject( id );
+        if( person->usingSound.numSubSounds >= 1 ) {
+            testSound = copyUsage( person->usingSound );
+            testSound.numSubSounds = 1;
+            testSound.volumes[0] = 1.0;
+            }
+        }
+    if( testSound.numSubSounds > 0 ) {
+        markSoundUsageLive( testSound );
+        }
+    }
+
+
+static void setGameVolume( int inPercent ) {
+    setSoundEffectsLoudness( inPercent / 100.0 );
+    playTestSound();
+    }
+
+
+static void setMusicVolume( int inPercent ) {
+    musicLoudness = inPercent / 100.0f;
+    SettingsManager::setSetting( "musicLoudness", musicLoudness );
+    setMusicLoudness( musicLoudness, true );
+    }
+
+
+// single steps below one block
+static int nextVolume( int inPercent, int inDirection, int inMax, bool inFine ) {
+    if( inFine && ( inDirection > 0 ? inPercent < VOLUME_STEP : inPercent <= VOLUME_STEP ) ) {
+        return std::max( 0, inPercent + inDirection );
+        }
+    int next = inPercent + inDirection * VOLUME_STEP;
+    return std::max( inFine ? VOLUME_STEP : 0, std::min( inMax, next ) );
+    }
+
+
+// one block per step, click one to jump there
+static void volumeRow( const char *inName, double inY, int inPercent, int inMax,
+                       std::function<void( int )> inSet, bool inFine = false ) {
+    const double LEFT = 305, LENGTH = 400;
+    int count = inMax / VOLUME_STEP;
+    double each = LENGTH / count;
+
+    setDrawColor( 1, 1, 1, 1 );
+    text( inName, 30, inY );
+    button( "-", 250, inY, 40,
+            [=]() { inSet( nextVolume( inPercent, -1, inMax, inFine ) ); } );
+    button( "+", 720, inY, 40,
+            [=]() { inSet( nextVolume( inPercent, 1, inMax, inFine ) ); } );
+    for( int i = 0; i < count; i++ ) {
+        int value = ( i + 1 ) * VOLUME_STEP;
+        if( value > inPercent ) setDrawColor( 0.18f, 0.18f, 0.22f, 1 );
+        else if( value > 100 ) setDrawColor( 1, 0.62f, 0.1f, 1 );
+        else setDrawColor( 0.2f, 0.6f, 0.85f, 1 );
+        double x = LEFT + i * each;
+        box( x + 1, inY - 8, each - 2, 16 );
+        int into = inPercent - ( value - VOLUME_STEP );
+        if( into > 0 && into < VOLUME_STEP ) {
+            setDrawColor( 0.2f, 0.6f, 0.85f, 1 );
+            box( x + 1, inY - 8, ( each - 2 ) * into / VOLUME_STEP, 16 );
+            }
+        doublePair low = at( x, inY + 13 );
+        doublePair high = at( x + each, inY - 13 );
+        Hit hit = { low.x, low.y, high.x, high.y, [=]() { inSet( value ); } };
+        hits.push_back( hit );
+        }
+    setDrawColor( 1, 1, 1, 1 );
+    if( inMax > 100 ) {
+        // normal volume
+        box( LEFT + each * 100 / VOLUME_STEP - 1, inY - 13, 2, 26 );
+        }
+    char line[16];
+    snprintf( line, sizeof( line ), "%d%%", inPercent );
+    text( line, 780, inY );
+    }
+
+
+// the level to come back to is remembered under inSetting
+static void loudnessRow( const char *inName, double inY, int inPercent,
+                         const char *inSetting, std::function<void( int )> inSet ) {
+    volumeRow( inName, inY, inPercent, 100, inSet, true );
+    speakerButton( 850, inY, inPercent == 0, [=]() {
+            if( inPercent > 0 ) {
+                SettingsManager::setSetting( inSetting, inPercent );
+                inSet( 0 );
+                return;
+                }
+            int before = SettingsManager::getIntSetting( inSetting, 100 );
+            inSet( before > 0 ? std::min( before, 100 ) : 100 );
+            } );
+    }
+
+
 static void drawAudio() {
     char line[64];
-    int percent = VoiceAudio::volume();
-    snprintf( line, sizeof( line ), "Voice volume: %d%%", percent );
-    text( line, 30, 140 );
-    button( "-", 330, 140, 40, [percent]() { VoiceAudio::setVolume( percent - VOLUME_STEP ); } );
-    button( "+", 380, 140, 40, [percent]() { VoiceAudio::setVolume( percent + VOLUME_STEP ); } );
+    keepTestSound();
+    volumeRow( "Voice chat", 140, VoiceAudio::volume(), 300,
+               []( int percent ) { VoiceAudio::setVolume( percent ); } );
+    loudnessRow( "Game sounds", 176, (int)lround( getSoundEffectsLoudness() * 100 ),
+                 "yumVoiceGameUnmuted", setGameVolume );
+    loudnessRow( "Music", 212, (int)lround( musicLoudness * 100 ),
+                 "yumVoiceMusicUnmuted", setMusicVolume );
+    setDrawColor( 0.35f, 0.35f, 0.4f, 1 );
+    box( 30, 238, WIDTH - 60, 2 );
+    setDrawColor( 1, 1, 1, 1 );
 
     int boost = VoiceAudio::sensitivity();
     snprintf( line, sizeof( line ), "Mic sensitivity: %d%%", boost );
-    text( line, 30, 176 );
-    button( "-", 330, 176, 40, [boost]() { VoiceAudio::setSensitivity( boost - SENSITIVITY_STEP ); } );
-    button( "+", 380, 176, 40, [boost]() { VoiceAudio::setSensitivity( boost + SENSITIVITY_STEP ); } );
+    text( line, 30, 266 );
+    button( "-", 250, 266, 40, [boost]() { VoiceAudio::setSensitivity( boost - SENSITIVITY_STEP ); } );
+    button( "+", 300, 266, 40, [boost]() { VoiceAudio::setSensitivity( boost + SENSITIVITY_STEP ); } );
     setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
-    text( "Raise it if you are quiet or the mic will not open.", 440, 176 );
+    text( "Raise it if you are quiet or the mic will not open.", 360, 266 );
     setDrawColor( 1, 1, 1, 1 );
 
     bool automatic = VoiceAudio::autoMic();
-    text( "Talking:", 30, 214 );
-    button( "Push to talk", 250, 214, 180, []() { VoiceAudio::setAutoMic( false ); }, !automatic );
-    button( "Auto mic", 440, 214, 150, []() { VoiceAudio::setAutoMic( true ); }, automatic );
+    text( "Talking:", 30, 304 );
+    button( "Push to talk", 250, 304, 180, []() { VoiceAudio::setAutoMic( false ); }, !automatic );
+    button( "Auto mic", 440, 304, 150, []() { VoiceAudio::setAutoMic( true ); }, automatic );
 
-    text( "Mic level:", 30, 256 );
+    text( "Mic level:", 30, 344 );
     if( VoiceAudio::hasMicrophone() ) {
-        drawMeter( 256 );
+        drawMeter( 344 );
         }
     else {
         setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
         text( VoiceChat::isOnline() ? "No microphone could be opened" : "Shown once voice is connected",
-              250, 256 );
+              250, 344 );
         setDrawColor( 1, 1, 1, 1 );
         }
 
     if( automatic ) {
         int at = VoiceAudio::threshold();
-        text( "Opens at:", 30, 292 );
-        button( "-", 250, 292, 40, [at]() { VoiceAudio::setThreshold( at - THRESHOLD_STEP ); } );
-        button( "+", 300, 292, 40, [at]() { VoiceAudio::setThreshold( at + THRESHOLD_STEP ); } );
+        text( "Opens at:", 30, 380 );
+        button( "-", 250, 380, 40, [at]() { VoiceAudio::setThreshold( at - THRESHOLD_STEP ); } );
+        button( "+", 300, 380, 40, [at]() { VoiceAudio::setThreshold( at + THRESHOLD_STEP ); } );
         setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
         text( std::string( "Put the white line just under your voice. " )
-              + (char)HetuwMod::charKey_VoiceTalk + " mutes.", 360, 292 );
+              + (char)HetuwMod::charKey_VoiceTalk + " mutes.", 360, 380 );
         }
     else {
         setDrawColor( 0.6f, 0.6f, 0.6f, 1 );
         text( std::string( "Hold " ) + (char)HetuwMod::charKey_VoiceTalk
-              + " to talk. Speaking normally should reach the green.", 30, 292 );
+              + " to talk. Speaking normally should reach the green.", 30, 380 );
         }
     setDrawColor( 1, 1, 1, 1 );
 
-    text( "Microphone:", 30, 332 );
-    button( "Refresh", WIDTH - 150, 332, 120, []() { mics = VoiceAudio::microphones(); } );
+    text( "Microphone:", 30, 420 );
+    button( "Refresh", WIDTH - 150, 420, 120, []() { mics = VoiceAudio::microphones(); } );
     std::string chosen = VoiceAudio::microphone();
     total = (int)mics.size() + 1;
     page = std::min( page, ( total - 1 ) / MIC_ROWS );
@@ -686,7 +811,7 @@ static void drawAudio() {
     for( int i = 0; i < MIC_ROWS && page * MIC_ROWS + i < total; i++ ) {
         int index = page * MIC_ROWS + i;
         std::string name = index == 0 ? "" : mics[index - 1];
-        double y = 368 + i * ( ROW + 2 );
+        double y = 456 + i * ( ROW + 2 );
         bool inUse = name == chosen;
         button( inUse ? "In use" : "Use", 30, y, 100,
                 [name]() { VoiceAudio::setMicrophone( name ); }, inUse );
