@@ -350,6 +350,8 @@ public:
 	static std::vector<Button*> buttons;
 	static Button butPhex;
 	static Button butVoice;
+	static Button butPhexBar;
+	static Button butVoiceBar;
 	static void drawVoiceButton();
 	static void onClickVoice();
 	static Button butTurnOff;

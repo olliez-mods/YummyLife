@@ -83,6 +83,11 @@ double Phex::butBorderSize = 0.004;
 std::vector<Phex::Button*> Phex::buttons;
 Phex::Button Phex::butPhex;
 Phex::Button Phex::butVoice;
+Phex::Button Phex::butPhexBar;
+Phex::Button Phex::butVoiceBar;
+// while chat shows, PH and VC become a thin bar under it
+static const double BAR_HEIGHT = 0.016;
+static bool panelIdle = true;    // minimized with nothing to show
 Phex::Button Phex::butTurnOff;
 Phex::Button Phex::butMinimize;
 Phex::Button Phex::butMaximize;
@@ -342,6 +347,7 @@ void Phex::init() {
 	} else {
 		setArray(recBckgrBig, (const double[]){ 0.7f, 0.0f, 1.0f, 1.0f }, 4);
     }
+	recBckgrBig[1] = BAR_HEIGHT;
 	setArray(recBckgr, recBckgrBig, 4);
 
 	setArray(colorRecBckgr, (const float[]){ 0.0f, 0.0f, 0.0f, 0.7f }, 4);
@@ -501,6 +507,27 @@ void Phex::initButtons() {
 	butVoice.setDrawData();
 	butVoice.visible = false;
 	buttons.push_back(&butVoice);
+
+	butPhexBar.init("PH", &onClickPhex);
+	butVoiceBar.init("VC", &onClickVoice);
+	Button *bar[2] = { &butPhexBar, &butVoiceBar };
+	for (int i = 0; i < 2; i++) {
+		Button *but = bar[i];
+		setButtonStyle(but);
+		but->setBorderSize(butBorderSize * 0.4);
+		// PH stays on the outer side
+		bool leftHalf = HetuwMod::phexOnLeft() == (i == 0);
+		but->setPosition(recBckgr[0] + (leftHalf ? 0 : recBckgrWidth/2.0), 0);
+		but->setWidth(recBckgrWidth/2.0);
+		but->setHeight(BAR_HEIGHT);
+		but->text.scale = 1;
+		but->setDrawData();
+		// shrink the label to the bar
+		if (but->text.height > 0) but->text.scale = BAR_HEIGHT * 1.1 / but->text.height;
+		but->setDrawData();
+		but->visible = false;
+		buttons.push_back(but);
+	}
 
 	butTurnOff.init(HetuwMod::phexStartOffline ? "Turn On" : "Turn Off", &onClickTurnOff);
 	setButtonStyle(&butTurnOff);
@@ -2072,12 +2099,20 @@ void Phex::draw() {
 	if(sendCurseNamesActive && intervalSendCurseNames.step()) sendNewCurseNames();
 	if (sendAllPlayerPosActive && intervalSendAllPlayerPos.step()) sendAllNewPlayerPositions();
 
-	butVoice.visible = false;
 	if (isMinimized) drawMinimized();
 	else drawNormal();
+
+	// corner buttons while nothing shows, otherwise the bar
+	butPhex.visible = butVoice.visible = panelIdle;
+	butPhexBar.visible = butVoiceBar.visible = !panelIdle;
+	butPhex.draw();
+	setArray(butPhexBar.colorBckgr, butPhex.colorBckgr, 4);
+	butPhexBar.draw();
+	drawVoiceButton();
 }
 
 void Phex::drawNormal() {
+	panelIdle = false;
 	setInputRecDrawData();
 
 	HetuwMod::hSetDrawColor(colorRecBckgr);
@@ -2087,6 +2122,12 @@ void Phex::drawNormal() {
 	mainChatWindow.rec[1] = recInput[3] + textInRecPaddingY;
 	mainChatWindow.draw();
 
+	// Phex can disconnect on its own, so the label follows the connection
+	const char *turnLabel = tcp.keepConnected ? "Turn Off" : "Turn On";
+	if (!strEquals(butTurnOff.text.str, turnLabel)) {
+		butTurnOff.text.str = turnLabel;
+		butTurnOff.setDrawData();
+	}
 	butTurnOff.draw();
 	butMinimize.draw();
 
@@ -2109,7 +2150,7 @@ void Phex::drawMinimized() {
 		mainChatWindow.msgDisplayDur = ChatWindow::messageDisplayDurationInSec;
 		mainChatWindow.drawMaxElements = 4;
 	} else {
-		mainChatWindow.rec[1] = textInRecPaddingY;
+		mainChatWindow.rec[1] = recBckgr[1] + textInRecPaddingY;
 		mainChatWindow.msgDisplayDur = ChatWindow::messageDisplayDurationInSec;
 		mainChatWindow.drawMaxElements = 0;
 	}
@@ -2117,13 +2158,8 @@ void Phex::drawMinimized() {
 	butMaximize.visible = false;
 
 	double chatTop = mainChatWindow.getTopMinimum();
-	if (chatTop <= 0 && !bDrawRecInput) {
-		butPhex.visible = true;
-		butPhex.draw();
-		drawVoiceButton();
-		return;
-	}
-	butPhex.visible = false;
+	panelIdle = chatTop <= 0 && !bDrawRecInput;
+	if (panelIdle) return;
 
 	if (chatTop <= 0) {
 		recBckgr[3] = mainChatWindow.rec[1];
@@ -2257,9 +2293,11 @@ void Phex::drawVoiceButton() {
 		{0.6f, 0.0f, 0.0f, 0.6f},    // problem
 		{0.8f, 0.4f, 0.0f, 0.7f},    // mic off
 	};
-	setArray(butVoice.colorBckgr, colors[VoiceChat::indicator()], 4);
-	butVoice.visible = true;
+	const float *color = colors[VoiceChat::indicator()];
+	setArray(butVoice.colorBckgr, color, 4);
+	setArray(butVoiceBar.colorBckgr, color, 4);
 	butVoice.draw();
+	butVoiceBar.draw();
 }
 
 void Phex::onClickVoice() {
@@ -2289,18 +2327,13 @@ void Phex::serverCmdVOICE_DENIED(std::vector<std::string> input) {
 }
 
 void Phex::onClickPhex() {
-	onUpdateFocus(true);
+	if (!isMinimized) minimize();
+	else onUpdateFocus(!hasFocus);
 }
 
 void Phex::onClickTurnOff() {
-	if (strEquals(butTurnOff.text.str, "Turn Off")) {
-		tcp.disconnect();
-		butTurnOff.text.str = "Turn On";
-	} else {
-		tcp.connect();
-		butTurnOff.text.str = "Turn Off";
-	}
-	butTurnOff.setDrawData();
+	if (tcp.keepConnected) tcp.disconnect();
+	else tcp.connect();
 }
 
 void Phex::onServerJoin() {
@@ -2353,7 +2386,9 @@ bool Phex::onMouseDown(float x, float y) {
 	if (!HetuwMod::phexIsEnabled) return false;
 	if (HetuwMod::livingLifePage->hetuwIsAutoClick()) return false;
 	HetuwMod::pointFromMapToPercentCoords(x, y);
-	if (butVoice.onMouseDown(x, y)) return true;
+	// these sit outside the panel background
+	if (butPhex.onMouseDown(x, y) || butVoice.onMouseDown(x, y)
+		|| butPhexBar.onMouseDown(x, y) || butVoiceBar.onMouseDown(x, y)) return true;
 	if (!HetuwMod::pointIsInsideRec(recBckgr, x, y)) {
 		onUpdateFocus(false);
 		return false;
@@ -2361,19 +2396,19 @@ bool Phex::onMouseDown(float x, float y) {
 	for(unsigned k=0; k<buttons.size(); k++) {
 		if (buttons[k]->onMouseDown(x, y)) return true;
 	}
-	if (!butPhex.visible) {
-		onUpdateFocus(true);
-		return true;
-	} else return false;
+	if (panelIdle) return false;
+	onUpdateFocus(true);
+	return true;
 }
 
 // same test onMouseDown uses to swallow a click, without the focus change
 bool Phex::isPointOverPanel(float x, float y) {
 	if (!HetuwMod::phexIsEnabled) return false;
 	HetuwMod::pointFromMapToPercentCoords(x, y);
-	if (butVoice.visible && HetuwMod::pointIsInsideRec(butVoice.rec, x, y)) return true;
-	if (!HetuwMod::pointIsInsideRec(recBckgr, x, y)) return false;
-	return !butPhex.visible;
+	for (Button *but : { &butPhex, &butVoice, &butPhexBar, &butVoiceBar }) {
+		if (but->visible && HetuwMod::pointIsInsideRec(but->rec, x, y)) return true;
+	}
+	return !panelIdle && HetuwMod::pointIsInsideRec(recBckgr, x, y);
 }
 
 bool Phex::onMouseUp(float x, float y) {

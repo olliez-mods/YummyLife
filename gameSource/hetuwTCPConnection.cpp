@@ -47,6 +47,11 @@ void TCPConnection::step() {
 		connectC();
 		return;
 	}
+	// a refused or unanswered connect is never reported on Windows
+	if (status == CONNECTING && HetuwMod::curStepTime-timeConnectingSince > waitTimeForConnection) {
+		disconnectC();
+		return;
+	}
 
 	if (HetuwMod::curStepTime-timeConnectingSince < waitTimeBeforeReadingFirstMsgs) return;
 	if (!intervalSendRead.step()) return;
@@ -68,10 +73,12 @@ void TCPConnection::connectC() {
 	updateStatus(CONNECTING);
 }
 void TCPConnection::disconnectC() {
-	if (socket == -1) return;
-	if (verbose) printf("%s disconnect - closeSocket\n", logTag.c_str());
-	closeSocket(socket);
-	socket = -1;
+	if (status == UNINITIALIZED || status == OFFLINE) return;
+	if (socket != -1) {
+		if (verbose) printf("%s disconnect - closeSocket\n", logTag.c_str());
+		closeSocket(socket);
+		socket = -1;
+	}
 	updateStatus(OFFLINE);
 }
 void TCPConnection::readAllMessagesFromServer() {

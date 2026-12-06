@@ -29,6 +29,7 @@ public:
 	bool bSendFirstMessage = false;
 
 	double timeConnectingSince = 0;
+	double waitTimeForConnection = 20; // in seconds, then try again
 	double waitTimeBeforeReadingFirstMsgs = 3; // in seconds
 	double timeLastMessage = 0; // time of last sent or received message
 	double timeOfflineSince = 1000;
