@@ -36,7 +36,7 @@ static const size_t MAX_NEARBY = 30;
 static const double FULL_TILES = 3;          // full volume this close
 static const double PAN_TILES = 12;          // furthest left or right from here
 static const double MAX_PAN = 0.8;           // the far ear keeps the rest
-static const double TALKING_AGE = 1;
+static const double TALKING_AGE = 2;
 static const double TILE = 128;              // map units
 static const double ICON_ABOVE = 58;         // from the middle of the head
 static const int MAX_PLAYER_VOLUME = 200;
@@ -284,7 +284,7 @@ static bool tooYoung() {
 static void sayTooYoung() {
     if( !toldTooYoung ) {
         toldTooYoung = true;
-        say( "Too young to talk, you can listen until age 1" );
+        say( "Too young to talk, you can listen until age 2" );
         }
     }
 
