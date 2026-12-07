@@ -240,9 +240,12 @@ EditorTransitionPage::EditorTransitionPage()
     mCurrentTransition.comment = (char*)"";
 
     mCurrentlyReplacing = 0;
-    
 
-    
+    mClearUseOnChange = false;
+    mStatus = NULL;
+    mCommentCopy = NULL;
+
+
     int yP = 75;
     
     int i = 0;
@@ -309,6 +312,8 @@ EditorTransitionPage::EditorTransitionPage()
 
 
 EditorTransitionPage::~EditorTransitionPage() {
+    delete [] mCommentCopy;
+
     for( int i=0; i<4; i++ ) {
         delete mPickButtons[i];
         }
@@ -339,7 +344,89 @@ void EditorTransitionPage::clearUseOfObject( int inObjectID ) {
 
 
 
+void EditorTransitionPage::holdComment( const char *inComment ) {
+    char *copy = stringDuplicate( inComment );
+
+    delete [] mCommentCopy;
+    mCommentCopy = copy;
+    mCurrentTransition.comment = copy;
+    }
+
+
+
+// keeps typed values from being lost when the page refreshes its fields
+void EditorTransitionPage::readFields() {
+    char *comment = mCommentField.getText();
+    holdComment( comment );
+    delete [] comment;
+
+    mCurrentTransition.actorMinUseFraction =
+        mActorMinUseFractionField.getFloat();
+    mCurrentTransition.targetMinUseFraction =
+        mTargetMinUseFractionField.getFloat();
+
+    if( mAutoDecayTimeField.isVisible() ) {
+        int decayTime = 0;
+        char *decayText = mAutoDecayTimeField.getText();
+        sscanf( decayText, "%d", &decayTime );
+        delete [] decayText;
+
+        mCurrentTransition.autoDecaySeconds = decayTime;
+        }
+    if( mDesiredMoveDistField.isVisible() ) {
+        mCurrentTransition.desiredMoveDist = mDesiredMoveDistField.getInt();
+        }
+    }
+
+
+
+void EditorTransitionPage::clearUseIfNewRecipe() {
+    if( ! mClearUseOnChange ) {
+        return;
+        }
+
+    char changed = false;
+    for( int i=0; i<4; i++ ) {
+        if( getObjectByIndex( &mCurrentTransition, i ) != mSavedSlots[i] ) {
+            changed = true;
+            }
+        }
+    if( ! changed ) {
+        return;
+        }
+    mClearUseOnChange = false;
+
+    TransRecord *t = &mCurrentTransition;
+
+    // a newly typed fraction is meant for this transition, keep it all
+    if( t->actorMinUseFraction != mSavedFractions[0] ||
+        t->targetMinUseFraction != mSavedFractions[1] ) {
+        return;
+        }
+
+    if( t->lastUseActor || t->lastUseTarget ||
+        t->reverseUseActor || t->reverseUseTarget ||
+        t->noUseActor || t->noUseTarget ||
+        t->actorMinUseFraction != 0 || t->targetMinUseFraction != 0 ) {
+
+        mStatus = "Use settings cleared";
+        }
+
+    t->lastUseActor = false;
+    t->lastUseTarget = false;
+    t->reverseUseActor = false;
+    t->reverseUseTarget = false;
+    t->noUseActor = false;
+    t->noUseTarget = false;
+    t->actorMinUseFraction = 0;
+    t->targetMinUseFraction = 0;
+    }
+
+
+
 void EditorTransitionPage::checkIfSaveVisible() {
+    clearUseIfNewRecipe();
+
     char saveVis = ( mCurrentTransition.target != 0
                      ||
                      // food-eating transition
@@ -639,7 +726,21 @@ void EditorTransitionPage::redoTransSearches( int inObjectID,
 
 
 void EditorTransitionPage::actionPerformed( GUIComponent *inTarget ) {
-    
+
+    mStatus = NULL;
+    readFields();
+
+    // ticking a box after Save means it is wanted for the next one
+    if( inTarget == &mLastUseActorCheckbox ||
+        inTarget == &mLastUseTargetCheckbox ||
+        inTarget == &mReverseUseActorCheckbox ||
+        inTarget == &mReverseUseTargetCheckbox ||
+        inTarget == &mNoUseActorCheckbox ||
+        inTarget == &mNoUseTargetCheckbox ) {
+
+        mClearUseOnChange = false;
+        }
+
     if( inTarget == &mSaveTransitionButton ) {
         
         int decayTime = 0;
@@ -723,7 +824,15 @@ void EditorTransitionPage::actionPerformed( GUIComponent *inTarget ) {
                   comment );
         
         delete [] comment;
-            
+
+        mClearUseOnChange = true;
+        for( int i=0; i<4; i++ ) {
+            mSavedSlots[i] = getObjectByIndex( &mCurrentTransition, i );
+            }
+        mSavedFractions[0] = mCurrentTransition.actorMinUseFraction;
+        mSavedFractions[1] = mCurrentTransition.targetMinUseFraction;
+        mStatus = "Saved";
+
         redoTransSearches( mLastSearchID, true );
         }
     if( inTarget == &mDelButton ) {
@@ -777,20 +886,29 @@ void EditorTransitionPage::actionPerformed( GUIComponent *inTarget ) {
             actor = -2;
             }
 
-        deleteTransFromBank( actor, target, 
+        char existed =
+            getTrans( actor, target,
+                      mLastUseActorCheckbox.getToggled(),
+                      mLastUseTargetCheckbox.getToggled() ) != NULL;
+
+        deleteTransFromBank( actor, target,
                              mLastUseActorCheckbox.getToggled(),
                              mLastUseTargetCheckbox.getToggled() );
-                             
-        for( int i=0; i<4; i++ ) {
-            setObjectByIndex( &mCurrentTransition, i, 0 );
-            }
-        mCurrentTransition.autoDecaySeconds = 0;
-        
-        mCurrentTransition.comment = (char*)"";
 
+        mClearUseOnChange = false;
+
+        // everything stays on screen, so Save can bring it back
         checkIfSaveVisible();
+        mDelButton.setVisible( false );
 
-        redoTransSearches( 0, true );
+        if( existed ) {
+            mStatus = "Deleted - Save brings it back";
+            }
+        else {
+            mStatus = "No saved transition to delete";
+            }
+
+        redoTransSearches( mLastSearchID, true );
         }
     else if( inTarget == &mObjectPicker ||
              inTarget == &mObjectPickerAlt ) {
@@ -973,6 +1091,8 @@ void EditorTransitionPage::actionPerformed( GUIComponent *inTarget ) {
             if( inTarget == mProducedByButtons[i] ) {
                 
                 mCurrentTransition = mProducedBy[i];
+                holdComment( mCurrentTransition.comment );
+                mClearUseOnChange = false;
                 
                 // -1 transition means blank target (eating)
                 if( mCurrentTransition.target == -1 ) {
@@ -999,6 +1119,8 @@ void EditorTransitionPage::actionPerformed( GUIComponent *inTarget ) {
             if( inTarget == mProducesButtons[i] ) {
             
                 mCurrentTransition = mProduces[i];
+                holdComment( mCurrentTransition.comment );
+                mClearUseOnChange = false;
                 
                 // -1 transition means blank target (eating)
                 if( mCurrentTransition.target == -1 ) {
@@ -1298,8 +1420,14 @@ void EditorTransitionPage::draw( doublePair inViewCenter,
         
         }
     
+    if( mStatus != NULL ) {
+        setDrawColor( 1, 1, 0, 1 );
+        doublePair statusPos = { -100, 195 };
+        smallFont->drawString( mStatus, statusPos, alignCenter );
+        }
+
     setDrawColor( 1, 1, 1, 1 );
-    
+
     if( mLastUseActorCheckbox.isVisible() ) {
         doublePair pos = mLastUseActorCheckbox.getPosition();
         pos.x -= checkboxSep;

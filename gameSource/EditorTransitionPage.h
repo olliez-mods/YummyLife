@@ -129,6 +129,18 @@ class EditorTransitionPage : public GamePage, public ActionListener {
 
         void checkIfSaveVisible();
 
+        // after Save, the use settings are cleared when an object changes
+        char mClearUseOnChange;
+        int mSavedSlots[4];
+        float mSavedFractions[2];
+
+        const char *mStatus;
+        char *mCommentCopy;
+
+        void holdComment( const char *inComment );
+        void readFields();
+        void clearUseIfNewRecipe();
+
         void redoTransSearches( int inObjectID, char inClearSkip );
         
     };
