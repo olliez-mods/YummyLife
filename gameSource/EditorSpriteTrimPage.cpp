@@ -86,6 +86,7 @@ EditorSpriteTrimPage::~EditorSpriteTrimPage() {
 void EditorSpriteTrimPage::resetSelection() {
     if( mFreehandSelection != NULL ) {
         delete mFreehandSelection;
+        mFreehandSelection = NULL;
         freeSprite( mFreehandSelectionSprite );
         mFreehandSelectionSprite = NULL;
         }
@@ -169,6 +170,51 @@ static Image *trimTrans( Image *inImage ) {
         }
     }
 
+
+
+
+// the rest of the page expects start to be the top left, and y goes up
+static void orderCorners( PickedRect *inRect ) {
+    if( inRect->xStart > inRect->xEnd ) {
+        int temp = inRect->xStart;
+        inRect->xStart = inRect->xEnd;
+        inRect->xEnd = temp;
+        }
+    if( inRect->yStart < inRect->yEnd ) {
+        int temp = inRect->yStart;
+        inRect->yStart = inRect->yEnd;
+        inRect->yEnd = temp;
+        }
+    }
+
+
+
+// like getSubImage, but anything past the edges comes out transparent
+static Image *getPaddedSubImage( Image *inImage, int inX, int inY,
+                                 int inWide, int inHigh ) {
+    int channels = inImage->getNumChannels();
+    int w = inImage->getWidth();
+    int h = inImage->getHeight();
+
+    Image *out = new Image( inWide, inHigh, channels, true );
+
+    for( int c=0; c<channels; c++ ) {
+        double *from = inImage->getChannel( c );
+        double *to = out->getChannel( c );
+
+        for( int y=0; y<inHigh; y++ ) {
+            for( int x=0; x<inWide; x++ ) {
+                int fromX = inX + x;
+                int fromY = inY + y;
+
+                if( fromX >= 0 && fromX < w && fromY >= 0 && fromY < h ) {
+                    to[ y * inWide + x ] = from[ fromY * w + fromX ];
+                    }
+                }
+            }
+        }
+    return out;
+    }
 
 
 
@@ -381,15 +427,19 @@ void EditorSpriteTrimPage::actionPerformed( GUIComponent *inTarget ) {
                     rE.xStart -= over;
                     }
                 
-                Image *subIm =im->getSubImage( oldSprite->w/2 + rE.xStart, 
-                                               oldSprite->h/2 - rE.yStart, 
-                                               rE.xEnd - rE.xStart,
-                                               rE.yStart - rE.yEnd );
+                Image *subIm = getPaddedSubImage( im,
+                                                  oldSprite->w/2 + rE.xStart,
+                                                  oldSprite->h/2 - rE.yStart,
+                                                  rE.xEnd - rE.xStart,
+                                                  rE.yStart - rE.yEnd );
                 
                 double *subA = subIm->getChannel( 3 );
                 int subW = subIm->getWidth();
                 int subH = subIm->getHeight();
-                
+
+                int overX = subW < over ? subW : over;
+                int overY = subH < over ? subH : over;
+
                 // reduce alpha of semi-transparent areas
                 // we're going to reduce other alpha with an f multiplier
                 
@@ -398,7 +448,7 @@ void EditorSpriteTrimPage::actionPerformed( GUIComponent *inTarget ) {
                 // for opaque areas, do straight cross-fade as well
 
                 if( r.intersectSides[0] ) {
-                    for( int y=0; y<over; y++ ) {
+                    for( int y=0; y<overY; y++ ) {
                         double F = overFades[y];
                         for( int x=0; x<subW; x++ ) {
                             int p = y * subW + x;
@@ -416,7 +466,7 @@ void EditorSpriteTrimPage::actionPerformed( GUIComponent *inTarget ) {
                         }
                     }
                 if( r.intersectSides[2] ) {
-                    for( int y=subH-1; y>=subH-over; y-- ) {
+                    for( int y=subH-1; y>=subH-overY; y-- ) {
                         double F = overFades[(subH-1) - y];
                         for( int x=0; x<subW; x++ ) {
                             int p = y * subW + x;
@@ -434,7 +484,7 @@ void EditorSpriteTrimPage::actionPerformed( GUIComponent *inTarget ) {
                         }
                     }
                 if( r.intersectSides[3] ) {
-                    for( int x=0; x<over; x++ ) {
+                    for( int x=0; x<overX; x++ ) {
                         double F = overFades[x];
                         for( int y=0; y<subH; y++ ) {
                             int p = y * subW + x;
@@ -451,7 +501,7 @@ void EditorSpriteTrimPage::actionPerformed( GUIComponent *inTarget ) {
                         }
                     }
                 if( r.intersectSides[1] ) {
-                    for( int x=subW-1; x>=subW-over; x-- ) {
+                    for( int x=subW-1; x>=subW-overX; x-- ) {
                         double F = overFades[(subW - 1) - x];
                         for( int y=0; y<subH; y++ ) {
                             int p = y * subW + x;
@@ -473,7 +523,7 @@ void EditorSpriteTrimPage::actionPerformed( GUIComponent *inTarget ) {
 
                 // our alpha becomes 0.5 * A
                 if( r.coveredSides[0] ) {
-                    for( int y=0; y<over; y++ ) {
+                    for( int y=0; y<overY; y++ ) {
                         double F = overFades[ over - y - 1 ];
                         for( int x=0; x<subW; x++ ) {
                             int p = y * subW + x;
@@ -485,7 +535,7 @@ void EditorSpriteTrimPage::actionPerformed( GUIComponent *inTarget ) {
                         }
                     }
                 if( r.coveredSides[2] ) {
-                    for( int y=subH-1; y>=subH-over; y-- ) {
+                    for( int y=subH-1; y>=subH-overY; y-- ) {
                         double F = overFades[ y - (subH - over)];
                         for( int x=0; x<subW; x++ ) {
                             int p = y * subW + x;
@@ -497,7 +547,7 @@ void EditorSpriteTrimPage::actionPerformed( GUIComponent *inTarget ) {
                         }
                     }
                 if( r.coveredSides[3] ) {
-                    for( int x=0; x<over; x++ ) {
+                    for( int x=0; x<overX; x++ ) {
                         double F = overFades[ over - x - 1 ];
                         for( int y=0; y<subH; y++ ) {
                             int p = y * subW + x;
@@ -508,7 +558,7 @@ void EditorSpriteTrimPage::actionPerformed( GUIComponent *inTarget ) {
                         }
                     }
                 if( r.coveredSides[1] ) {
-                    for( int x=subW-1; x>=subW-over; x-- ) {
+                    for( int x=subW-1; x>=subW-overX; x-- ) {
                         double F = overFades[ x - (subW - over)];
                         for( int y=0; y<subH; y++ ) {
                             int p = y * subW + x;
@@ -974,6 +1024,8 @@ void EditorSpriteTrimPage::drawUnderComponents( doublePair inViewCenter,
                                     { false, false, false, false },
                                     { false, false, false, false } };
                 
+                orderCorners( &rect );
+
                 // don't update covered flags until mouse released
                 trimRectByExisting( &rect, false );
 
@@ -1066,7 +1118,11 @@ char EditorSpriteTrimPage::isPointInSprite( int inX, int inY ) {
 
 void EditorSpriteTrimPage::addPointToSelection( int inX, int inY,
                                                 double inVal ) {
-    
+
+    if( mFreehandSelection == NULL ) {
+        return;
+        }
+
     int w = mFreehandSelection->getWidth();
     int h = mFreehandSelection->getHeight();
 
@@ -1197,8 +1253,15 @@ void EditorSpriteTrimPage::pointerUp( float inX, float inY ) {
                 mPickStartX, mPickStartY, mPickEndX, mPickEndY );
         
 
+        orderCorners( &r );
+
         // update covered flags now that we're releasing mouse
         char skip = trimRectByExisting( &r, true );
+
+        // a click without a drag, or nothing left after trimming
+        if( r.xEnd <= r.xStart || r.yStart <= r.yEnd ) {
+            skip = true;
+            }
 
         if( !skip ) {
             mRects.push_back( r );

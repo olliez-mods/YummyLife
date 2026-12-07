@@ -15,6 +15,10 @@
 #include "whiteSprites.h"
 
 
+#include <algorithm>
+#include <ctype.h>
+
+
 extern Font *mainFont;
 extern Font *smallFont;
 
@@ -97,7 +101,9 @@ EditorImportPage::EditorImportPage()
           mFlipOverlayButton( smallFont, -330, -280, "Flip H" ),
           mClearOverlayButton( smallFont, -330, -240, "X Ovly" ),
           mShowTagMessage( false ),
-          mAKeyDown( false ) {
+          mAKeyDown( false ),
+          mFileListFor( NULL ),
+          mFileSkip( 0 ) {
 
 
     mCenterPoint.x = 0;
@@ -338,7 +344,235 @@ static void addShadow( Image *inImage, Image *inShadow, double inWeight ) {
 
 
 
+#define FILE_LEFT -300
+#define FILE_WIDE 340
+#define FILE_TOP 222
+#define FILE_BOTTOM -214
+#define FILE_ROWS 12
+
+#define FILE_PICK 0
+#define FILE_PREV 1
+#define FILE_NEXT 2
+#define FILE_CLOSE 3
+
+
+
+// the folder holding the file named in settings, or sprite_import
+static std::string getImportFolder() {
+    char *setting = SettingsManager::getStringSetting( "editorImportPath" );
+
+    if( setting != NULL ) {
+        std::string path = setting;
+        delete [] setting;
+
+        size_t slash = path.find_last_of( "/\\" );
+
+        if( slash != std::string::npos && slash > 0 ) {
+            std::string folder = path.substr( 0, slash );
+            File dir( NULL, folder.c_str() );
+
+            if( dir.exists() && dir.isDirectory() ) {
+                return folder;
+                }
+            }
+        }
+
+    File dir( NULL, "sprite_import" );
+
+    if( ! dir.exists() ) {
+        dir.makeDirectory();
+        }
+    return "sprite_import";
+    }
+
+
+
+typedef std::pair<double, std::string> TimedName;
+
+
+static char newerFirst( const TimedName &inA, const TimedName &inB ) {
+    if( inA.first != inB.first ) {
+        return inA.first > inB.first;
+        }
+    return inA.second < inB.second;
+    }
+
+
+
+static std::string fitText( const std::string &inText, double inWide ) {
+    std::string text = inText;
+
+    if( smallFont->measureString( text.c_str() ) <= inWide ) {
+        return text;
+        }
+    while( text.size() > 0 &&
+           smallFont->measureString( ( text + ".." ).c_str() ) > inWide ) {
+        text.erase( text.size() - 1 );
+        }
+    return text + "..";
+    }
+
+
+
+void EditorImportPage::openFileList( GUIComponent *inFor ) {
+    mFileListFor = inFor;
+    mFileSkip = 0;
+    mFileNames.clear();
+    mFileFolder = getImportFolder();
+
+    std::vector<TimedName> found;
+
+    File dir( NULL, mFileFolder.c_str() );
+
+    int numFiles;
+    File **files = dir.getChildFiles( &numFiles );
+
+    if( files != NULL ) {
+        for( int i=0; i<numFiles; i++ ) {
+            char *name = files[i]->getFileName();
+            std::string end = name;
+
+            if( end.size() > 4 ) {
+                end = end.substr( end.size() - 4 );
+
+                for( size_t c=0; c<end.size(); c++ ) {
+                    end[c] = tolower( end[c] );
+                    }
+                if( end == ".png" && ! files[i]->isDirectory() ) {
+                    found.push_back( TimedName(
+                        (double)files[i]->getModificationTime(), name ) );
+                    }
+                }
+            delete [] name;
+            delete files[i];
+            }
+        delete [] files;
+        }
+
+    std::sort( found.begin(), found.end(), newerFirst );
+
+    for( size_t i=0; i<found.size(); i++ ) {
+        mFileNames.push_back( found[i].second );
+        }
+    }
+
+
+
+void EditorImportPage::drawFileList() {
+    mFileBoxes.start( mFileListFor != NULL );
+
+    if( mFileListFor == NULL ) {
+        return;
+        }
+
+    setDrawColor( 0.5, 0.5, 0.5, 1 );
+    drawRect( FILE_LEFT - 2, FILE_BOTTOM - 2,
+              FILE_LEFT + FILE_WIDE + 2, FILE_TOP + 2 );
+    setDrawColor( 0.12, 0.12, 0.12, 1 );
+    drawRect( FILE_LEFT, FILE_BOTTOM, FILE_LEFT + FILE_WIDE, FILE_TOP );
+
+    doublePair pos = { FILE_LEFT + 10, FILE_TOP - 18 };
+
+    setDrawColor( 1, 1, 0.5, 1 );
+    smallFont->drawString( mFileListFor == &mImportLinesButton ?
+                           "Pick a file for lines" : "Pick a file to import",
+                           pos, alignLeft );
+
+    pos.y -= 22;
+    setDrawColor( 0.6, 0.6, 0.6, 1 );
+    smallFont->drawString(
+        fitText( "From " + mFileFolder, FILE_WIDE - 20 ).c_str(),
+        pos, alignLeft );
+
+    double y = FILE_TOP - 68;
+    int num = mFileNames.size();
+
+    if( num == 0 ) {
+        pos.y = y;
+        setDrawColor( 1, 1, 1, 1 );
+        smallFont->drawString( "No PNG files in that folder", pos,
+                               alignLeft );
+        }
+
+    FloatColor fill = { 0.18f, 0.18f, 0.18f, 1 };
+    FloatColor hover = { 0.4f, 0.4f, 0.4f, 1 };
+
+    for( int i=mFileSkip; i<num && i<mFileSkip + FILE_ROWS; i++ ) {
+        mFileBoxes.drawRow( FILE_LEFT + 6, y, FILE_WIDE - 12, 24,
+                            fill, hover, FILE_PICK, i, NULL );
+
+        doublePair namePos = { FILE_LEFT + 14, y };
+        setDrawColor( 1, 1, 1, 1 );
+        smallFont->drawString(
+            fitText( mFileNames[i], FILE_WIDE - 28 ).c_str(),
+            namePos, alignLeft );
+        y -= 26;
+        }
+
+    FloatColor white = { 1, 1, 1, 1 };
+    double buttonY = FILE_BOTTOM + 44;
+
+    if( num > FILE_ROWS ) {
+        mFileBoxes.draw( FILE_LEFT + 10, buttonY, 60, 24, "Prev",
+                         mFileSkip > 0 ? BOX_PLAIN : BOX_UNUSABLE,
+                         white, FILE_PREV, 0, NULL );
+        mFileBoxes.draw( FILE_LEFT + 76, buttonY, 60, 24, "Next",
+                         mFileSkip + FILE_ROWS < num ?
+                         BOX_PLAIN : BOX_UNUSABLE,
+                         white, FILE_NEXT, 0, NULL );
+        }
+    mFileBoxes.draw( FILE_LEFT + FILE_WIDE - 70, buttonY, 60, 24, "Close",
+                     BOX_PLAIN, white, FILE_CLOSE, 0, NULL );
+
+    if( mFileListFor == &mImportLinesButton ) {
+        doublePair hintPos = { FILE_LEFT + 10, FILE_BOTTOM + 16 };
+        setDrawColor( 0.6, 0.6, 0.6, 1 );
+        smallFont->drawString( "Hold A to add instead of replace", hintPos,
+                               alignLeft );
+        }
+    setDrawColor( 1, 1, 1, 1 );
+    }
+
+
+
+void EditorImportPage::clickFileList( float inX, float inY ) {
+    int action, arg;
+
+    if( ! mFileBoxes.click( inX, inY, &action, &arg ) ) {
+        if( inX < FILE_LEFT || inX > FILE_LEFT + FILE_WIDE ||
+            inY < FILE_BOTTOM || inY > FILE_TOP ) {
+            mFileListFor = NULL;
+            }
+        return;
+        }
+
+    if( action == FILE_PICK && arg < (int)mFileNames.size() ) {
+        GUIComponent *forButton = mFileListFor;
+        mFileListFor = NULL;
+
+        mPickedImportPath = mFileFolder + "/" + mFileNames[arg];
+        actionPerformed( forButton );
+        }
+    else if( action == FILE_PREV ) {
+        mFileSkip -= FILE_ROWS;
+        }
+    else if( action == FILE_NEXT ) {
+        mFileSkip += FILE_ROWS;
+        }
+    else if( action == FILE_CLOSE ) {
+        mFileListFor = NULL;
+        }
+    }
+
+
+
 void EditorImportPage::actionPerformed( GUIComponent *inTarget ) {
+    if( ( inTarget == &mImportButton || inTarget == &mImportLinesButton ) &&
+        mImportPathOverride == NULL && mPickedImportPath.size() == 0 ) {
+        openFileList( inTarget );
+        return;
+        }
+
     if( inTarget == &mImportButton ||
         inTarget == &mImportLinesButton ||
         inTarget == &mImportOverlayButton ) {
@@ -374,8 +608,8 @@ void EditorImportPage::actionPerformed( GUIComponent *inTarget ) {
                 loadedFromCache = true;
                 }
             else {
-                importPath = 
-                    SettingsManager::getStringSetting( "editorImportPath" );
+                importPath = stringDuplicate( mPickedImportPath.c_str() );
+                mPickedImportPath = "";
                 
                 if( inTarget == &mImportButton ) {
                     mNextSpriteImportButton.setVisible( false );
@@ -1206,6 +1440,8 @@ void EditorImportPage::draw( doublePair inViewCenter,
     pos.y = -290;
     
     drawZoomView( zoomPos, 16, 4, pos );
+
+    drawFileList();
     }
 
 
@@ -1232,6 +1468,7 @@ void EditorImportPage::makeActive( char inFresh ) {
         return;
         }
 
+    mFileListFor = NULL;
     mAKeyDown = false;
     mShowTagMessage = false;
 
@@ -1243,6 +1480,7 @@ void EditorImportPage::makeActive( char inFresh ) {
 void EditorImportPage::pointerMove( float inX, float inY ) {
     lastMouseX = inX;
     lastMouseY = inY;
+    mFileBoxes.pointerAt( inX, inY );
 
     if( mCurrentOverlay.size() > 0  ) {
         
@@ -1273,6 +1511,12 @@ void EditorImportPage::pointerMove( float inX, float inY ) {
 
 
 void EditorImportPage::pointerDown( float inX, float inY ) {
+    if( mFileListFor != NULL ) {
+        mFileBoxes.pointerAt( inX, inY );
+        clickFileList( inX, inY );
+        return;
+        }
+
     if( mImportedSheetSprite == NULL ) {
         return;
         }

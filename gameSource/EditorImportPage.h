@@ -23,6 +23,11 @@
 #include "overlayBank.h"
 
 #include "keyLegend.h"
+#include "clickBoxes.h"
+
+
+#include <string>
+#include <vector>
 
 
 
@@ -202,6 +207,18 @@ class EditorImportPage : public GamePage, public ActionListener {
         char mShowTagMessage;
 
         char mAKeyDown;
+
+        // the list of PNG files to import, NULL when closed
+        GUIComponent *mFileListFor;
+        std::vector<std::string> mFileNames;
+        std::string mFileFolder;
+        std::string mPickedImportPath;
+        int mFileSkip;
+        ClickBoxes mFileBoxes;
+
+        void openFileList( GUIComponent *inFor );
+        void drawFileList();
+        void clickFileList( float inX, float inY );
     };
 
 
