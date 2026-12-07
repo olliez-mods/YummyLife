@@ -670,7 +670,7 @@ bool isSending() {
 
 
 static void loadSettings() {
-    autoOn = SettingsManager::getIntSetting( "yumVoiceAuto", 0 ) != 0;
+    autoOn = SettingsManager::getIntSetting( "yumVoiceAuto", 1 ) != 0;
     thresholdPercent = percentOfMeter(
         SettingsManager::getIntSetting( "yumVoiceThreshold", DEFAULT_THRESHOLD ) );
     sensitivityPercent = withinSensitivity(

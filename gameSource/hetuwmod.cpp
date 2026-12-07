@@ -3849,6 +3849,14 @@ bool HetuwMod::livingLifeKeyDown(unsigned char inASCII) {
 		livingLifePage->sendToServerSocket( message );
 	}
 
+	// The default ` never types anything, so it keeps working with a text box open
+	bool typing = livingLifePage->hetuwSayFieldIsFocused() || Phex::hasFocus;
+	if (VoiceChat::isOn() && !isCommandKeyDown() && isCharKey(inASCII, charKey_VoiceTalk)
+		&& (!typing || charKey_VoiceTalk == '`')) {
+		VoiceChat::setTalkKey(true);
+		return true;
+	}
+
 	if (Phex::onKeyDown(inASCII)) return true;
 
 	if (livingLifePage->hetuwSayFieldIsFocused()) {
@@ -3860,11 +3868,6 @@ bool HetuwMod::livingLifeKeyDown(unsigned char inASCII) {
 	bool controlKey = isControlKeyDown();
 	bool altKey = isAltKeyDown();
 	bool shiftKey = isShiftKeyDown();
-
-	if (!commandKey && VoiceChat::isOn() && isCharKey(inASCII, charKey_VoiceTalk)) {
-		VoiceChat::setTalkKey(true);
-		return true;
-	}
 
 	//printf("hetuw key pressed %c, value: %i, shiftKey %i, commandKey %i\n", inASCII, (int)inASCII, (int)shiftKey, (int)commandKey);
 

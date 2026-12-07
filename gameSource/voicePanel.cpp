@@ -75,6 +75,7 @@ static bool recentLoaded = false;
 
 static std::string confirmAccount;           // report waiting for a yes
 static std::string confirmName;
+static bool showHelp = false;               // the how vouching works screen
 static std::string message;
 static double messageAt = 0;
 
@@ -146,6 +147,7 @@ static void showTab( Tab inTab ) {
     tab = inTab;
     page = 0;
     confirmAccount = "";
+    showHelp = false;
     reload();
     }
 
@@ -178,6 +180,7 @@ static void act( const char *inType, const std::string &inAccount ) {
 void close() {
     open = false;
     confirmAccount = "";
+    showHelp = false;
     hits.clear();
     }
 
@@ -477,14 +480,15 @@ static void drawRow( const json &inItem, double inY, RowKind inKind,
         return;
         }
 
-    if( vouched ) {
-        button( "Unvouch", 550, inY, 108, [account]() { act( "unvouch", account ); } );
-        }
-    else if( myAccess && slots ) {
+    if( !vouched && myAccess && slots ) {
         button( "Vouch", 550, inY, 108, [account]() { act( "vouch", account ); } );
         }
+    // Unreport, Unvouch and Report share a slot, so Vouch never moves
     if( reported ) {
         button( "Unreport", 666, inY, 116, [account]() { act( "unreport", account ); } );
+        }
+    else if( vouched ) {
+        button( "Unvouch", 666, inY, 116, [account]() { act( "unvouch", account ); } );
         }
     else if( myAccess && theirAccess ) {
         button( "Report", 666, inY, 116, [account, name]() {
@@ -827,7 +831,38 @@ static void drawAudio() {
     }
 
 
+static void drawHelp() {
+    static const char *LINES[] = {
+        "Voice access is built from trust.",
+        "",
+        "To talk and listen you need somebody who already has access to vouch",
+        "for you. Once they do, you are in.",
+        "",
+        "You can vouch for people too, but only for people you trust. If somebody",
+        "you vouched for gets reported, it counts against you as well, and",
+        "enough reports can cost you your own access.",
+        "",
+        "If somebody is causing trouble, you can report them. Reports count",
+        "against them and against whoever vouched for them.",
+        "",
+        "You have a limited number of vouches. Taking one back frees it up.",
+        "Losing access is not permanent, it can come back if vouches are",
+        "added or reports are withdrawn.",
+        };
+    double y = 150;
+    for( size_t i = 0; i < sizeof( LINES ) / sizeof( LINES[0] ); i++ ) {
+        text( LINES[i], 30, y );
+        y += ROW * 0.8;
+        }
+    button( "Back", WIDTH / 2 - 85, HEIGHT - 70, 170, []() { showHelp = false; } );
+    }
+
+
 static void drawBody() {
+    if( showHelp ) {
+        drawHelp();
+        return;
+        }
     // usable before voice is on or connected
     if( tab == AUDIO ) {
         drawAudio();
@@ -915,6 +950,8 @@ void draw() {
     setDrawColor( 1, 1, 1, 1 );
     text( plain( VoiceChat::statusText() ).substr( 0, 60 ), 190, 30 );
     button( "X", WIDTH - 60, 30, 40, []() { close(); } );
+    button( "How does vouching work?", WIDTH - 330, 78, 310,
+            []() { showHelp = !showHelp; confirmAccount = ""; }, showHelp );
     for( int i = 0; i < TAB_COUNT; i++ ) {
         button( TAB_NAMES[i], 20 + i * 160, 78, 150,
                 [i]() { showTab( (Tab)i ); }, tab == i );
