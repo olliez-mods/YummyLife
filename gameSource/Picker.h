@@ -34,6 +34,11 @@ class Picker : public PageComponent, ActionListener,
         int getSelectedObject( char *inWasRightClick=NULL );
 
         void unselectObject();
+
+        // highlights this object wherever it is listed, -1 for none
+        void setMarkedObject( int inID ) {
+            mMarkedID = inID;
+            }
         
         
         void redoSearch( char inClearPageSkip );
@@ -90,6 +95,7 @@ class Picker : public PageComponent, ActionListener,
         TextField mSearchField;
     protected:
         int mSelectionIndex;
+        int mMarkedID;
         
         char mSelectionRightClicked;
 

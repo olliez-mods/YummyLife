@@ -39,6 +39,7 @@ Picker::Picker( Pickable *inPickable, double inX, double inY )
                         true,
                         "", NULL, "" ),
           mSelectionIndex( -1 ),
+          mMarkedID( -1 ),
           mSelectionRightClicked( false ),
           mPastSearchCurrentIndex( -1 ) {
 
@@ -602,8 +603,16 @@ void Picker::draw() {
         
         
         for( int i=0; i<mNumResults; i++ ) {
-            if( i == mSelectionIndex ) {
-                setDrawColor( 1, 1, 1, 1 );
+            char marked = mMarkedID > 0 &&
+                mPickable->getID( mResults[i] ) == mMarkedID;
+
+            if( i == mSelectionIndex || marked ) {
+                if( marked ) {
+                    setDrawColor( 0.5, 0.45, 0.05, 1 );
+                    }
+                else {
+                    setDrawColor( 1, 1, 1, 1 );
+                    }
                 doublePair selPos = pos;
                 selPos.x = 0;
                 drawRect( selPos, 80, 32 );
@@ -615,7 +624,12 @@ void Picker::draw() {
             doublePair textPos = pos;
             textPos.x += 52;
             
-            setDrawColor( mPickable->getTextColor( mResults[i] ) );
+            if( marked ) {
+                setDrawColor( 1, 0.95, 0.4, 1 );
+                }
+            else {
+                setDrawColor( mPickable->getTextColor( mResults[i] ) );
+                }
             
             const char *text = mPickable->getText( mResults[i] );
             

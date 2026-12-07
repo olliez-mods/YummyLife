@@ -2,6 +2,7 @@
 #define EDITOR_TRANSITION_PAGE_INCLUDED
 
 
+#include <string>
 
 
 #include "minorGems/ui/event/ActionListener.h"
@@ -17,48 +18,83 @@
 
 #include "CheckboxButton.h"
 
-#include "RadioButtonSet.h"
-
 #include "Picker.h"
+
+#include "clickBoxes.h"
 
 #include "transitionBank.h"
 #include "objectBank.h"
 
 
 
-#define NUM_TREE_TRANS_TO_SHOW 1
+// rows in each of the two transition lists
+#define NUM_TRANS_ROWS 5
+
+
+
+// what tells one saved transition from another
+typedef struct TransKey {
+        int actor, target;
+        char lastUseActor, lastUseTarget;
+    } TransKey;
+
+
+// what Save would write for what is on screen
+typedef struct TransValues {
+        TransKey key;
+        int newActor, newTarget;
+        char reverseUseActor, reverseUseTarget;
+        char noUseActor, noUseTarget;
+        int decay, move, moveDist;
+        float actorFraction, targetFraction;
+        std::string comment;
+    } TransValues;
+
+
+// enough to put the screen back
+typedef struct TransSnapshot {
+        TransKey bankKey;
+        TransRecord screen;
+        TransValues values;
+    } TransSnapshot;
+
+
+typedef struct TransList {
+        // as shown, with blanks and people filled in
+        TransRecord records[NUM_TRANS_ROWS];
+        TransKey keys[NUM_TRANS_ROWS];
+        // 0 for normal, 1 for category-based, 2 for pattern-based
+        int types[NUM_TRANS_ROWS];
+        int num, skip, total;
+    } TransList;
 
 
 
 class EditorTransitionPage : public GamePage, public ActionListener {
-        
+
     public:
         EditorTransitionPage();
         ~EditorTransitionPage();
 
         void clearUseOfObject( int inObjectID );
-        
+
 
         virtual void actionPerformed( GUIComponent *inTarget );
-        
-        virtual void draw( doublePair inViewCenter, 
+
+        virtual void draw( doublePair inViewCenter,
                            double inViewSize );
-        
+
         virtual void step();
-  
+
         virtual void makeActive( char inFresh );
-        
+
 
         virtual void pointerMove( float inX, float inY );
         virtual void pointerDown( float inX, float inY );
         virtual void pointerDrag( float inX, float inY );
-        virtual void pointerUp( float inX, float inY );
-        
-        virtual void keyDown( unsigned char inASCII );
-        virtual void specialKeyDown( int inKeyCode );
-        
+
     protected:
-        
+
         TextField mAutoDecayTimeField;
 
         CheckboxButton mLastUseActorCheckbox;
@@ -69,55 +105,17 @@ class EditorTransitionPage : public GamePage, public ActionListener {
 
         CheckboxButton mNoUseActorCheckbox;
         CheckboxButton mNoUseTargetCheckbox;
-        
-        RadioButtonSet mMovementButtons;
-        
+
         TextField mDesiredMoveDistField;
-        
+
         TextField mActorMinUseFractionField, mTargetMinUseFractionField;
 
-        TextButton mSaveTransitionButton;
         Picker mObjectPicker;
-        
+
         Picker mObjectPickerAlt;
 
         TextButton mObjectEditorButton;
         TextButton mCategoryEditorButton;
-
-        TransRecord mCurrentTransition;
-
-        int mCurrentlyReplacing;
-
-        Button *mPickButtons[4];
-        
-        TextButton *mClearButtons[4];
-        
-        
-        int mLastSearchID;
-
-        int mProducedBySkip;
-        TransRecord mProducedBy[NUM_TREE_TRANS_TO_SHOW];
-        // 0 for normal, 1 for category-based, 2 for pattern-based
-        int mProducedByType[NUM_TREE_TRANS_TO_SHOW];
-        Button *mProducedByButtons[NUM_TREE_TRANS_TO_SHOW];
-        
-        TextButton mProducedByNext;
-        TextButton mProducedByPrev;
-        
-
-        int mProducesSkip;
-        TransRecord mProduces[NUM_TREE_TRANS_TO_SHOW];
-        // 0 for normal, 1 for category-based, 2 for pattern-based
-        int mProducesType[NUM_TREE_TRANS_TO_SHOW];
-        Button *mProducesButtons[NUM_TREE_TRANS_TO_SHOW];
-        
-        TextButton mProducesNext;
-        TextButton mProducesPrev;
-        
-        
-        TextButton mDelButton;
-        TextButton mDelConfirmButton;
-        
 
         SpriteButton mSwapActorButton;
         SpriteButton mSwapTargetButton;
@@ -127,22 +125,76 @@ class EditorTransitionPage : public GamePage, public ActionListener {
 
         TextField mCommentField;
 
-        void checkIfSaveVisible();
+        Button *mPickButtons[4];
+
+        TextButton *mClearButtons[4];
+
+        ClickBoxes mBoxes;
+
+        float mMouseX, mMouseY;
+
+        // for the list picture under the pointer, empty if none
+        std::string mHoverName;
+        doublePair mHoverPos;
+
+
+        TransRecord mCurrentTransition;
+
+        int mCurrentlyReplacing;
+
+        // object the two lists are about
+        int mLastSearchID;
+
+        // makes it, then uses it
+        TransList mLists[2];
+
+
+        // the saved transition being worked on
+        char mLoaded;
+        TransSnapshot mLoadedSnapshot;
+
+        // action waiting for a second click, -1 for none
+        int mConfirm;
+
 
         // after Save, the use settings are cleared when an object changes
         char mClearUseOnChange;
         int mSavedSlots[4];
         float mSavedFractions[2];
 
-        const char *mStatus;
+        const char *mNote;
         char *mCommentCopy;
 
         void holdComment( const char *inComment );
         void readFields();
         void clearUseIfNewRecipe();
 
+        void checkIfSaveVisible();
+        void updateUseVisible();
+
         void redoTransSearches( int inObjectID, char inClearSkip );
-        
+        void fillList( int inWhich, char inJumpToLoaded );
+
+        char isComplete();
+        void getValues( TransValues *outValues );
+        TransKey getKeyToWrite( const TransValues &inValues );
+        int getState( const TransValues &inValues );
+
+        void takeSnapshot( TransSnapshot *outSnapshot, TransKey inBankKey );
+        void showSnapshot( const TransSnapshot &inSnapshot );
+        void loadRecord( const TransRecord &inShown, TransKey inBankKey );
+
+        void save( TransKey inKey );
+        void deleteLoaded();
+        void blank();
+
+        void doBoxAction( int inAction, int inArg );
+
+        void drawRecipe();
+        void drawList( int inWhich, double inTop );
+        void drawStatus();
+        void drawHoverName();
+
     };
 
 

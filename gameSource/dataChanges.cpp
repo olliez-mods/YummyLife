@@ -461,7 +461,7 @@ static char isSameAsMirror( const std::string &inPath ) {
 
     return syncReadFile( inPath, &here ) &&
         syncReadFile( mirrorPath( inPath ), &there ) &&
-        syncCleanText( here ) == syncCleanText( there );
+        syncSameText( inPath, here, there );
     }
 
 

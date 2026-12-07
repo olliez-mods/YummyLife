@@ -81,6 +81,10 @@ char syncReadFile( const std::string &inPath, std::string *outData );
 // text without carriage returns or trailing white space
 std::string syncCleanText( const std::string &inText );
 
+// true if two .txt data files mean the same, inPath says what kind they are
+char syncSameText( const std::string &inPath, const std::string &inA,
+                   const std::string &inB );
+
 
 typedef struct SyncVersion {
         std::string tag;

@@ -129,6 +129,65 @@ std::string syncCleanText( const std::string &inText ) {
 
 
 
+// the same transition can be written with or without the later fields and the
+// author line, so rewrite it one way, with the loader's defaults
+static std::string cleanTransition( const std::string &inText ) {
+    std::string text = syncCleanText( inText );
+
+    size_t end = text.find( '\n' );
+    std::string first = text.substr( 0, end );
+
+    int newActor = 0, newTarget = 0, decay = 0;
+    float actorFraction = 0, targetFraction = 0;
+    int reverseActor = 0, reverseTarget = 0, move = 0, moveDist = 1;
+    int noActor = 0, noTarget = 0;
+
+    sscanf( first.c_str(), "%d %d %d %f %f %d %d %d %d %d %d",
+            &newActor, &newTarget, &decay, &actorFraction, &targetFraction,
+            &reverseActor, &reverseTarget, &move, &moveDist,
+            &noActor, &noTarget );
+
+    // the distance means nothing without movement
+    if( move == 0 ) {
+        moveDist = 1;
+        }
+
+    std::string comment;
+
+    if( end != std::string::npos ) {
+        size_t next = text.find( '\n', end + 1 );
+        comment = text.substr( end + 1, next == std::string::npos ?
+                               next : next - end - 1 );
+
+        if( comment.compare( 0, 7, "author=" ) == 0 ) {
+            comment = "";
+            }
+        }
+    while( comment.size() > 0 && comment[ comment.size() - 1 ] == ' ' ) {
+        comment.erase( comment.size() - 1 );
+        }
+
+    char line[300];
+    snprintf( line, sizeof( line ), "%d %d %d %f %f %d %d %d %d %d %d\n",
+              newActor, newTarget, decay, actorFraction, targetFraction,
+              reverseActor == 1, reverseTarget == 1, move, moveDist,
+              noActor == 1, noTarget == 1 );
+
+    return line + comment;
+    }
+
+
+
+char syncSameText( const std::string &inPath, const std::string &inA,
+                   const std::string &inB ) {
+    if( inPath.find( "transitions/" ) != std::string::npos ) {
+        return cleanTransition( inA ) == cleanTransition( inB );
+        }
+    return syncCleanText( inA ) == syncCleanText( inB );
+    }
+
+
+
 static char hasEnding( const std::string &inName, const char *inEnding ) {
     size_t length = strlen( inEnding );
 
@@ -148,7 +207,7 @@ static char isSameFile( const std::string &inA, const std::string &inB ) {
         return true;
         }
     if( hasEnding( inA, ".txt" ) ) {
-        return syncCleanText( a ) == syncCleanText( b );
+        return syncSameText( inA, a, b );
         }
     return false;
     }
