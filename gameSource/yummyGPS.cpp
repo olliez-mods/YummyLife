@@ -58,6 +58,26 @@ int GPS::stepCount = 0;
 int snapToGrid(int coord) { return (WORLD_GRID_SIZE - (((coord % WORLD_GRID_SIZE) + WORLD_GRID_SIZE) % WORLD_GRID_SIZE)) % WORLD_GRID_SIZE; }
 
 void GPS::setGlobalBirth(int x, int y){
+    // Phex re-sends GPS on every reconnect: same value, just tell it we have it
+    if(foundGlobalBirth && x == globalBirthX && y == globalBirthY) {
+        Phex::onGlobalBirthSet(x, y);
+        return;
+    }
+    // Corrected value: move the markers placed from the old birth (saved ones get re-added below, deduped by coords)
+    if(foundGlobalBirth) {
+        int dx = globalBirthX - x, dy = globalBirthY - y;
+        loadSavedCoords();
+        for(auto homePos : HetuwMod::homePosStack) {
+            if(homePos->type == HetuwMod::hpt_gps) { homePos->x = -x; homePos->y = -y; continue; }
+            if(homePos->type != HetuwMod::hpt_custom) continue;
+            for(auto globalCoord : savedCoords) {
+                if(homePos->x != globalCoord.x - globalBirthX || homePos->y != globalCoord.y - globalBirthY) continue;
+                homePos->x += dx; homePos->y += dy;
+                break;
+            }
+        }
+    }
+
     globalBirthX = x;
     globalBirthY = y;
     foundGlobalBirth = true;
