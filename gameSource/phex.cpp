@@ -2031,6 +2031,18 @@ void Phex::handleChatCommand(std::string input) {
 	chatCommands[command].func(splittedMsg);
 }
 
+void Phex::sendUserCommand(const std::string &command) {
+	if (!HetuwMod::phexIsEnabled) {
+		addCmdMessageToChatWindow("Phex is not enabled.", CMD_MSG_ERROR);
+		return;
+	}
+	if (tcp.status != TCPConnection::ONLINE) {
+		addCmdMessageToChatWindow("You are not connected to the Phex server.", CMD_MSG_ERROR);
+		return;
+	}
+	tcp.send("USER_CMD " + command);
+}
+
 void Phex::sendInputStr() {
 	if (inputText.str.length() < 1) return;
 	if (inputText.str[0] == chatServerCmdChar) {

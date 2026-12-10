@@ -28639,7 +28639,10 @@ void LivingLifePage::keyDown( unsigned char inASCII ) {
                                     }
                                 }
                             else if (commandTyped( typedText, "/GPS" ) ) {
-                                GPS::createGPSHomeMarker(); // recreate marker if deleted
+                                int gpsX, gpsY;
+                                // we already have GPS: recreate marker if deleted
+                                if(GPS::getGlobalBirth(gpsX, gpsY)) GPS::createGPSHomeMarker();
+                                else Phex::sendUserCommand("gps");
                             }
                             else if( commandTyped( typedText, 
                                                    "noChatCommand",

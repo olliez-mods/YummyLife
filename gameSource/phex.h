@@ -321,6 +321,10 @@ public:
 	static float colorRecInput[4];
 	static void handleChatCommand(std::string input);
 	static void sendInputStr();
+	// Send a free-form Phex user command ("USER_CMD <command>"), the same as
+	// typing ServerCmdChar + command in the Phex chat. No-op (with an error
+	// message) if Phex is disabled or not connected.
+	static void sendUserCommand(const std::string &command);
 	static bool addToInputStr(unsigned char c);
 	static Text inputText;
 
