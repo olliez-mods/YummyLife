@@ -167,6 +167,21 @@ void LivingLifePage::hetuwSay(const char* text) {
 static double maxCurseTagDisplayGap = 15.0;
 
 
+// YummyLife: BB speech mush helpers
+#define BB_MUSH_MAX_LEN 100
+
+// Speech the server forces on a player: object reads start with ':' and
+// waystone/map data carries " *" metadata. Players can't type ':' or '*'.
+// Trusted speech arrives wrapped as "+ TEXT +", so look past the "+ ".
+static bool isServerForcedSpeech( const char *inSpeech ) {
+    const char *s = inSpeech;
+    if( strncmp( s, "+ ", 2 ) == 0 ) {
+        s += 2;
+        }
+    return s[0] == ':' || strstr( inSpeech, " *" ) != NULL;
+    }
+
+
 // to make all erased pencil fonts lighter
 static float pencilErasedFontExtraFade = 0.75;
 
@@ -21592,20 +21607,54 @@ void LivingLifePage::step() {
                                     timestamp,
                                     player_pos );
 
-                                // YummyLife: Pulled directly from YumLife mod, full credit to Selb
-                                // YumLife: append instead of replacing for bbs.
-                                // This isn't a very clean implementation yet,
-                                // but it's kind of useful if you can stand it.
-                                // TODO: avoid server forced say messages
-                                // TODO: add spaces or something for short
-                                //       pauses?
-                                // TODO: Remove '+' from trusted players
+                                // YummyLife: BB speech mush, based on the
+                                // YumLife mod (full credit to Selb).
+                                // Babies' babble is appended instead of
+                                // replacing the bubble. Server-forced speech
+                                // (object reads, waystones) replaces it as
+                                // normal.
                                 double fadeMultiplier = 1.0;
-                                if (HetuwMod::bBBSpeechMushEnabled && existing->age < 3.0) {
+                                if( HetuwMod::bBBSpeechMushEnabled &&
+                                    existing->age < 5.0 &&
+                                    ! isServerForcedSpeech( 
+                                        &( firstSpace[1] ) ) ) {
+                                    
                                     char *old = existing->currentSpeech;
-                                    existing->currentSpeech = autoSprintf( "%s%s", old == NULL ? "" : old, &( firstSpace[1] ) );
+                                    char *newSpeech = 
+                                        stringDuplicate( &( firstSpace[1] ) );
+                                    HetuwMod::decodeDigits( newSpeech );
+                                    const char *toAppend = newSpeech;
+
+                                    if( old != NULL &&
+                                        strlen( old ) >= BB_MUSH_MAX_LEN ) {
+                                        // too long, start over so spam
+                                        // can't grow it forever
+                                        delete [] old;
+                                        old = NULL;
+                                        }
+
+                                    // trusted speech arrives as "+ TEXT +"
+                                    // ('+' can't be typed), so join
+                                    // "+ CD +" and "+ AB +" into "+ CDAB +"
+                                    if( old != NULL &&
+                                        strncmp( newSpeech, "+ ", 2 ) == 0 ) {
+                                        int oldLen = strlen( old );
+                                        if( oldLen >= 2 &&
+                                            strcmp( &old[ oldLen - 2 ],
+                                                    " +" ) == 0 ) {
+                                            old[ oldLen - 2 ] = '\0';
+                                            toAppend = &newSpeech[2];
+                                            }
+                                        }
+
+                                    existing->currentSpeech = autoSprintf( 
+                                        "%s%s", old == NULL ? "" : old,
+                                        toAppend );
+                                    if( old != NULL ) {
+                                        delete [] old;
+                                        }
+                                    delete [] newSpeech;
                                     fadeMultiplier = 5.0;
-                                    if (old) delete [] old;
                                 } else {
                                     if( existing->currentSpeech != NULL ) {
                                         delete [] existing->currentSpeech;
