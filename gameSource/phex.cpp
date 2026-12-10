@@ -1180,13 +1180,20 @@ void Phex::serverCmdSAY_INGME(std::vector<std::string> input) {
 void Phex::serverCmdJASON_AUTH(std::vector<std::string> input) {
 	std::string const &challenge = input[1];
 
-	// Require the challenge to start with "phex_" to prevent a trivial
-	// credential forwarding attack. This would still allow a Phex server to
-	// forward credentials to other Phex servers, but that's more of a feature
-	// than a bug since Phex proxies have been desired in the past.
-	if (challenge.find("phex_") != 0) {
-		addCmdMessageToChatWindow("The Phex server sent an invalid JASON_AUTH challenge. Disconnecting.", CMD_MSG_ERROR);
-		tcp.disconnect();
+	// A challenge starting with "phex_" is normal Phex auth. That prefix
+	// prevents a trivial credential-forwarding attack: a Phex server can't
+	// forward the real game server's login challenge to us and replay our
+	// response to impersonate us, because the game server never issues a
+	// "phex_" challenge. (Forwarding between Phex servers is still possible,
+	// but that's effectively a proxy feature that has been wanted before.)
+	//
+	// A challenge WITHOUT the "phex_" is gated against a player controlled flag
+	bool elevated = challenge.find("phex_") != 0;
+	if (elevated && !HetuwMod::bAllowPhexGameDataSending) {
+		if (HetuwMod::debugPhex)
+			printf("Phex: refusing elevated JASON_AUTH challenge "
+			       "(allow_phex_gamedata_sending is off)\n");
+		tcp.send("JASON_AUTH REFUSE");
 		return;
 	}
 
@@ -1196,6 +1203,13 @@ void Phex::serverCmdJASON_AUTH(std::vector<std::string> input) {
 		if (temporaryJasonAuthOptIn) {
 			addCmdMessageToChatWindow("To permanently opt in to sending your email to the Phex server, set phex_send_email in " yummylifeSettingsFileName ".", CMD_MSG_ERROR);
 		} else if (!HetuwMod::phexSendEmail) {
+			if (elevated) {
+				if (HetuwMod::debugPhex)
+					printf("Phex: refusing JASON_AUTH challenge "
+					       "(phex_send_email is off)\n");
+				tcp.send("JASON_AUTH REFUSE");
+				return;
+			}
 			addCmdMessageToChatWindow("This Phex server requires your email address for account verification.", CMD_MSG_ERROR);
 			addCmdMessageToChatWindow("To opt in, say: .OPTIN", CMD_MSG_ERROR);
 			tcp.disconnect();
