@@ -21670,7 +21670,13 @@ void LivingLifePage::step() {
                                 if( ourObject != NULL) { // ourObject is not always initialized
                                     char *phexSpeech = stringDuplicate( &(firstSpace[1]) );
                                     HetuwMod::decodeDigits( phexSpeech );
-                                    Phex::handlePlayerSays(existing->id, phexSpeech, curseFlag, ourObject->xServer, ourObject->yServer, existing->xServer, existing->yServer); // YummyLife
+                                    // xServer is stale while walking (PM doesn't update it) or held, so only send coords for a standing speaker
+                                    bool speakerStill = !existing->inMotion && existing->heldByAdultID == -1 &&
+                                        existing->xd == existing->xServer && existing->yd == existing->yServer;
+                                    if( speakerStill )
+                                        Phex::handlePlayerSays(existing->id, phexSpeech, curseFlag, ourObject->xServer, ourObject->yServer, existing->xServer, existing->yServer); // YummyLife
+                                    else
+                                        Phex::handlePlayerSays(existing->id, phexSpeech, curseFlag, 1977, 1977, 1977, 1977); // no coords
                                     delete [] phexSpeech;
                                     }
 
