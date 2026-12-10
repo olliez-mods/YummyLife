@@ -515,6 +515,7 @@ static void placeSpeakers() {
     for( int i = 0; i < HetuwMod::gameObjects->size(); i++ ) {
         LiveObject *o = HetuwMod::gameObjects->getElement( i );
         if( o->id == HetuwMod::ourLiveObject->id ) {
+            VoiceAudio::setSpeakerGain( (uint32_t)o->id, 1, 1 ); // only our intro song comes back as us
             continue;
             }
         doublePair there = positionOf( o );
