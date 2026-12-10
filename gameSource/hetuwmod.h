@@ -866,7 +866,7 @@ private:
 	static vector<char*> sayBuffer;
 	static double timeLastSay;
 	static bool clearSayBuffer;
-	static float sayDelay;
+	static const float sayDelay;
 
 	static bool bMoveClick;
 	static bool bMoveClickAlpha;

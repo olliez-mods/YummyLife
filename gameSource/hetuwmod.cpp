@@ -301,7 +301,9 @@ double HetuwMod::timeLastLanguage = 0;
 vector<char*> HetuwMod::sayBuffer;
 double HetuwMod::timeLastSay = 0;
 bool HetuwMod::clearSayBuffer;
-float HetuwMod::sayDelay = 2.1;
+// Server drops a SAY arriving <= 1.0s after the last (minSayGapInSeconds);
+// 1.5s leaves headroom for network jitter and TCP retransmits
+const float HetuwMod::sayDelay = 1.5f;
 
 int *HetuwMod::becomesFoodID;
 SimpleVector<int> HetuwMod::yummyFoodChain;
@@ -1138,8 +1140,6 @@ void HetuwMod::initSettings() {
 
 	yumConfig::registerSetting("automatic_data_update", bAutoDataUpdate, {preComment: "\n"});
 	yumConfig::registerSetting("hetuw_log", bWriteLogs, {postComment: " // will create a log file '" hetuwLogFileName "' that logs different events"});
-
-	yumConfig::registerScaledSetting("chat_delay", sayDelay, 10, 0.0f, 1.0f, {postComment: " // wait atleast X time before sending the next text (10 = 1 second) - set it to 0 to deactivate it"});
 
 	yumConfig::registerSetting("draw_mushroom_effect", bRemapStart, {preComment: "\n"});
 	yumConfig::registerSetting("draw_hunger_warning", bDrawHungerWarning);
