@@ -38,12 +38,54 @@ class YummyLife {
         };
 
         class API{
-            static const char* getValueFromJSON(const char* json, const char* key);
             public:
                 // Github version functions
-                static const char* getLatestVersionTag(const char* repoTag); // Calls a web API - Expect delays
                 static void parseVersionTag(const char* versionTag, int* major, int* minor);
                 static const char* getGitHubRepoURL(); // Unused
+        };
+
+        // Updates the game in place from the latest GitHub release, see the
+        // comment over the implementation in yummyLife.cpp
+        class Updater{
+            public:
+                struct Release {
+                    bool valid = false;
+                    std::string tag;            // e.g. v438.9
+                    int major = -1, minor = 0;
+                    std::string notes;          // the part above the end of notes marker
+                    std::string pageURL;        // the release on github.com
+
+                    // this platform's download, empty when the release has none
+                    std::string assetURL;
+                    std::string assetSHA256;    // lowercase hex, empty if GitHub gave none
+                    long long assetSize = 0;
+                };
+
+                // Asks GitHub the first time only (blocks briefly), later calls
+                // return the same answer
+                static const Release &getLatestRelease();
+
+                // -1 check failed, 0 up to date, 1 minor update, 2 major update
+                static int getUpdateStatus();
+
+                // False, with a reason a player can read, when this copy can't
+                // update itself and the browser is the way to go
+                static bool canSelfUpdate(std::string *outReason);
+
+                enum State { IDLE, DOWNLOADING, INSTALLING, DONE, FAILED };
+
+                // Downloads, checks and swaps in the update on its own thread.
+                // Once DONE, relaunch() starts the new copy.
+                static void startUpdate();
+                static State getState();
+                static void getProgress(long long *outDone, long long *outTotal);
+                static std::string getError();
+
+                // Starts the new copy and exits, only returns on failure
+                static void relaunch();
+
+                // Removes what the last update left behind, call once at startup
+                static void cleanupLeftovers();
         };
 
         class AFK{

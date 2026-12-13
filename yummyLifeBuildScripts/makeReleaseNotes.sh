@@ -78,7 +78,9 @@ release from [the Releases page](https://github.com/olliez-mods/YummyLife/releas
 EOT
 fi
 
-# A stub to fill in on the draft before publishing
+# A stub to fill in on the draft before publishing. The game's update page
+# shows everything above the "end of notes" comment as the release notes, so
+# keep the notes above it. GitHub doesn't show the comment.
 cat <<'EOT'
 # Release!
 
@@ -86,6 +88,7 @@ Notes:
 - note 1
 - note 2
 
+<!-- end of notes -->
 ---
 
 ### Drop-in — install over an existing OHOL/AHAP folder

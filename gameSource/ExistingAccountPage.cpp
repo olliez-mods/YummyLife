@@ -63,32 +63,19 @@ int latestMajorClientVersion = -1;
 int latestMinorClientVersion = -1;
 // Returns -1 for fail, 0 for up-to-date, 1 for minor update, 2 for major update
 int getModdedClientUpdateStatus(){
-    // First get current version
-    int currMajorVersion = softwareVersionNumber;
-    int currentMinorVersion = 0;
-    sscanf(yumSubVersion, ".%d", &currentMinorVersion);
+    // Asks GitHub the first time only, the update page reuses the same answer
+    int status = YummyLife::Updater::getUpdateStatus();
+    const YummyLife::Updater::Release &latest = YummyLife::Updater::getLatestRelease();
 
-    printf("YummyLife: Current version: %d.%d\n", currMajorVersion, currentMinorVersion);
+    printf("YummyLife: Current version: %d%s, latest: %s\n", softwareVersionNumber, yumSubVersion, latest.tag.c_str());
 
-    // Poll GitHub for latest release version
-    const char* latestVersionTag = YummyLife::API::getLatestVersionTag("olliez-mods/yummylife");
-    int latestMajorVersion, latestMinorVersion;
-    YummyLife::API::parseVersionTag(latestVersionTag, &latestMajorVersion, &latestMinorVersion);
-    delete[] latestVersionTag;
-
-    printf("YummyLife: Latest version: %d.%d\n", latestMajorVersion, latestMinorVersion);
-
-    // Something went wrong
-    if(latestMajorVersion < 0) return -1;
+    if(status < 0) return -1;
 
     // Update public vars:
-    latestMajorClientVersion = latestMajorVersion;
-    latestMinorClientVersion = latestMinorVersion;
+    latestMajorClientVersion = latest.major;
+    latestMinorClientVersion = latest.minor;
 
-    if(latestMajorVersion > currMajorVersion) return 2;
-    if(latestMajorVersion < currMajorVersion) return 0;
-    if(latestMinorVersion > currentMinorVersion) return 1;
-    return 0;
+    return status;
 }
 
 void forceCompleteTutorial() {
@@ -1031,8 +1018,8 @@ void ExistingAccountPage::actionPerformed( GUIComponent *inTarget ) {
         YummyLife::Gallery::loadPreviousGalleryImage();
         }
     else if( inTarget == &mUpdateYummyLifeButton) {
-        char YummyLifeRepoURL[] = "https://github.com/olliez-mods/YummyLife/releases/latest";
-        launchURL(YummyLifeRepoURL);
+        // release notes, then the browser or an in-place update
+        setSignal( "yumUpdate" );
         }
     else if( inTarget == &mChangeAccountButton ) {
         setEditAccountWindow( false );

@@ -33,6 +33,7 @@
 #include "yummyGPS.h"
 #include "yummyBow.h"
 #include "YumSettingsPage.h"
+#include "YumUpdatePage.h"
 
 // Funky syntax bug, VSCode marks M_PI as undefined
 #ifndef M_PI
@@ -1702,6 +1703,7 @@ void HetuwMod::onScroll(int dir) {
 	// YummyLife: the wheel never reaches a GamePage on its own, and the mod
 	// settings list is the one page that needs it
 	if (YumSettingsPage::handleScroll(dir)) return;
+	if (YumUpdatePage::handleScroll(dir)) return;
 	if (VoicePanel::scroll(dir)) return;
 	if (Phex::onScroll(dir)) return;
 

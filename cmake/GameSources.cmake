@@ -64,6 +64,7 @@ set(CLIENT_SOURCE_FILES
     gameSource/groundSprites.cpp
     gameSource/SettingsPage.cpp
     gameSource/YumSettingsPage.cpp
+    gameSource/YumUpdatePage.cpp
     gameSource/CheckboxButton.cpp
     gameSource/ValueSlider.cpp
     gameSource/SpriteButton.cpp

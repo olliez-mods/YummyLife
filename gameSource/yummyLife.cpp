@@ -8,8 +8,30 @@ using std::string;
 
 #include <CPP-HTTPLib/httplib.h>
 #include <openssl/sha.h>
+#include <openssl/evp.h>
 #include <nlohmann/json.hpp>
 using json = nlohmann::json;
+
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <cerrno>
+
+// for the updater's file swap, see YummyLife::Updater at the bottom
+#ifdef WIN32
+    #include <windows.h>
+#else
+    #include <unistd.h>
+    #include <sys/stat.h>
+    #include <limits.h>
+#endif
+#ifdef __mac__
+    #include <mach-o/dyld.h>
+    #include <dirent.h>
+    #include <spawn.h>
+    #include <sys/wait.h>
+    extern char **environ;
+#endif
 
 #include "minorGems/io/file/File.h"
 
@@ -1048,39 +1070,6 @@ int YummyLife::Gallery::getGallerySize(){
 YummyLife::Gallery::~Gallery() {
     if (galleryImageSprite)
         freeSprite(galleryImageSprite);
-}
-
-const char* YummyLife::API::getValueFromJSON(const char* json, const char* key){
-    string jsonStr(json);
-    string keyStr(key);
-    string keyStrQuoted = "\"" + keyStr + "\"";
-
-    size_t keyPos = jsonStr.find(keyStrQuoted);
-    if(keyPos == string::npos) return nullptr;
-
-    size_t valuePos = jsonStr.find(":", keyPos);
-    if(valuePos == string::npos) return nullptr;
-
-    size_t valueStartPos = jsonStr.find_first_of("\"", valuePos);
-    if(valueStartPos == string::npos) return nullptr;
-
-    size_t valueEndPos = jsonStr.find_first_of("\"", valueStartPos + 1);
-    if(valueEndPos == string::npos) return nullptr;
-
-    string value = jsonStr.substr(valueStartPos + 1, valueEndPos - valueStartPos - 1);
-    return strdup(value.c_str());
-}
-
-const char* YummyLife::API::getLatestVersionTag(const char* repoTag) {
-    httplib::Client cli("https://api.github.com");
-    cli.set_connection_timeout(3);
-    const string url = "/repos/" + string(repoTag) + "/releases/latest";
-    auto res = cli.Get(url);
-
-    if (res && res->status == 200)
-        return getValueFromJSON(res->body.c_str(), "tag_name");
-    std::cerr << "Failed to get latest version tag from GitHub\n";
-    return nullptr;
 }
 
 void YummyLife::API::parseVersionTag(const char* versionTag, int* major, int* minor) {
@@ -2254,3 +2243,499 @@ void yumClearAllDecayTimers() {
     sDecayTimers.deleteAll();
     }
 
+
+
+
+// ---------------------------------------------------------------------------
+// YummyLife::Updater
+//
+// Updates the game in place from the latest GitHub release. Only the game
+// binary is replaced (the whole .app on macOS), never the game data. The
+// download is checked against the SHA-256 GitHub lists for the asset before
+// anything is touched, then swapped in next to the running copy:
+//
+//   Windows  a running exe can be renamed but not overwritten, so the old one
+//            is renamed to .old and deleted on the next start
+//   Linux    rename() over the running binary is fine
+//   macOS    the bundle is renamed to .app.old and the new one moved in
+//
+// Nothing here writes a script or runs a shell for the swap, and the download
+// is never marked as coming from the internet, so neither SmartScreen nor
+// Gatekeeper gets involved.
+// ---------------------------------------------------------------------------
+
+// game.cpp
+extern int softwareVersionNumber;
+extern const char *yumSubVersion;
+
+// gameSDL.cpp
+extern char relaunchGame();
+
+namespace {
+
+const char *UPDATE_RELEASE_PATH = "/repos/olliez-mods/YummyLife/releases/latest";
+
+// makeReleaseNotes.sh puts this between the hand written notes and the
+// download tables
+const char *NOTES_END_MARKER = "<!-- end of notes -->";
+
+#if defined(WIN32)
+    const char *UPDATE_ASSET = "YummyLife_windows.exe";
+#elif defined(__mac__)
+    const char *UPDATE_ASSET = "YummyLife_mac.zip";
+#else
+    const char *UPDATE_ASSET = "YummyLife_linux";
+#endif
+
+YummyLife::Updater::Release latestRelease;
+bool latestReleaseFetched = false;
+
+std::atomic<int> updateState( YummyLife::Updater::IDLE );
+std::atomic<long long> updateBytesDone( 0 );
+std::atomic<long long> updateBytesTotal( 0 );
+std::mutex updateErrorLock;
+string updateError;
+
+void updateFailed( const string &inMessage ) {
+    std::cerr << "Update failed: " << inMessage << "\n";
+    {
+        std::lock_guard<std::mutex> lock( updateErrorLock );
+        updateError = inMessage;
+    }
+    updateState = YummyLife::Updater::FAILED;
+}
+
+
+// Per platform:
+//   findUpdateTarget  works out what gets replaced, or says why nothing can be
+//   openDownload      where the download goes, next to what it replaces
+//   installDownload   swaps it in, putting things back if that fails
+
+#if defined(WIN32)
+
+std::wstring exePath;
+std::wstring newExePath() { return exePath + L".new"; }
+std::wstring oldExePath() { return exePath + L".old"; }
+
+bool findUpdateTarget( string *outReason ) {
+    static wchar_t buffer[32768];
+    DWORD length = GetModuleFileNameW( NULL, buffer, 32768 );
+    if( length == 0 || length >= 32768 ) {
+        *outReason = "could not find where the game is running from";
+        return false;
+    }
+    exePath.assign( buffer, length );
+    return true;
+}
+
+FILE *openDownload() { return _wfopen( newExePath().c_str(), L"wb" ); }
+void discardDownload() { DeleteFileW( newExePath().c_str() ); }
+
+// Antivirus usually has a freshly written exe open while it scans it, and
+// moving it fails until it lets go, so keep trying for a few seconds
+bool patientMove( const std::wstring &inFrom, const std::wstring &inTo, DWORD *outError ) {
+    for( int attempt = 0; attempt < 40; attempt++ ) {
+        if( MoveFileExW( inFrom.c_str(), inTo.c_str(),
+                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH ) )
+            return true;
+        *outError = GetLastError();
+        Sleep( 250 );
+    }
+    return false;
+}
+
+bool installDownload( string *outError ) {
+    DWORD error = 0;
+
+    // left over from an earlier update that couldn't clean up after itself
+    DeleteFileW( oldExePath().c_str() );
+
+    if( !patientMove( exePath, oldExePath(), &error ) ) {
+        *outError = "could not move the old version aside (error " + std::to_string( error ) + ")";
+        discardDownload();
+        return false;
+    }
+    if( !patientMove( newExePath(), exePath, &error ) ) {
+        *outError = "could not put the new version in place (error " + std::to_string( error ) + ")";
+        DWORD ignored;
+        patientMove( oldExePath(), exePath, &ignored );
+        discardDownload();
+        return false;
+    }
+    return true;
+}
+
+void removeLeftovers() {
+    // fails harmlessly if the copy we replaced is somehow still running
+    DeleteFileW( oldExePath().c_str() );
+    discardDownload();
+}
+
+#elif defined(__mac__)
+
+string bundlePath;     // .../YummyLife.app
+string zipPath() { return bundlePath + ".update.zip"; }
+string unpackPath() { return bundlePath + ".update"; }
+string oldBundlePath() { return bundlePath + ".old"; }
+
+bool runAndWait( const char *const inArgs[] ) {
+    pid_t pid;
+    if( posix_spawn( &pid, inArgs[0], NULL, NULL, (char *const *)inArgs, environ ) != 0 )
+        return false;
+    int status = 0;
+    if( waitpid( pid, &status, 0 ) < 0 ) return false;
+    return WIFEXITED( status ) && WEXITSTATUS( status ) == 0;
+}
+
+void removeTree( const string &inPath ) {
+    const char *args[] = { "/bin/rm", "-rf", inPath.c_str(), NULL };
+    runAndWait( args );
+}
+
+bool findUpdateTarget( string *outReason ) {
+    uint32_t size = 0;
+    _NSGetExecutablePath( NULL, &size );
+    string raw( size + 1, '\0' );
+    char resolved[PATH_MAX];
+
+    if( _NSGetExecutablePath( &raw[0], &size ) != 0 ||
+        realpath( raw.c_str(), resolved ) == NULL ) {
+        *outReason = "could not find where the game is running from";
+        return false;
+    }
+    string exe( resolved );
+
+    // Gatekeeper runs a quarantined app from a read-only copy somewhere else
+    if( exe.find( "/AppTranslocation/" ) != string::npos ) {
+        *outReason = "macOS is running a temporary copy of the game, clear its "
+                     "quarantine flag (see the release notes) and try again";
+        return false;
+    }
+
+    size_t bundleEnd = exe.rfind( ".app/" );
+    if( bundleEnd == string::npos ) {
+        *outReason = "the game is not running from a .app";
+        return false;
+    }
+    bundlePath = exe.substr( 0, bundleEnd + 4 );
+    return true;
+}
+
+FILE *openDownload() { return fopen( zipPath().c_str(), "wb" ); }
+void discardDownload() { unlink( zipPath().c_str() ); }
+
+// the first .app inside the unpacked zip
+string findUnpackedApp() {
+    DIR *dir = opendir( unpackPath().c_str() );
+    if( dir == NULL ) return "";
+
+    string found;
+    while( struct dirent *entry = readdir( dir ) ) {
+        string name( entry->d_name );
+        if( name.size() > 4 && name.compare( name.size() - 4, 4, ".app" ) == 0 ) {
+            found = unpackPath() + "/" + name;
+            break;
+        }
+    }
+    closedir( dir );
+    return found;
+}
+
+bool installDownload( string *outError ) {
+    string zip = zipPath(), unpack = unpackPath();
+
+    removeTree( unpack );
+    removeTree( oldBundlePath() );
+
+    // ditto rather than unzip, it keeps the symlinks and code signature inside
+    // the bundle intact
+    const char *unzipArgs[] = { "/usr/bin/ditto", "-x", "-k", zip.c_str(), unpack.c_str(), NULL };
+    string newApp;
+    if( !runAndWait( unzipArgs ) ) *outError = "could not unzip the download";
+    else if( ( newApp = findUnpackedApp() ).empty() ) *outError = "the download has no .app in it";
+    else if( rename( bundlePath.c_str(), oldBundlePath().c_str() ) != 0 )
+        *outError = string( "could not move the old version aside: " ) + strerror( errno );
+    else if( rename( newApp.c_str(), bundlePath.c_str() ) != 0 ) {
+        *outError = string( "could not put the new version in place: " ) + strerror( errno );
+        rename( oldBundlePath().c_str(), bundlePath.c_str() );
+    }
+
+    removeTree( unpack );
+    discardDownload();
+    return outError->empty();
+}
+
+void removeLeftovers() {
+    removeTree( oldBundlePath() );
+    removeTree( unpackPath() );
+    discardDownload();
+}
+
+#else // Linux
+
+string exePath;
+string newExePath() { return exePath + ".new"; }
+
+bool findUpdateTarget( string *outReason ) {
+    char buffer[PATH_MAX];
+    ssize_t length = readlink( "/proc/self/exe", buffer, sizeof(buffer) - 1 );
+    if( length <= 0 ) {
+        *outReason = "could not find where the game is running from";
+        return false;
+    }
+    buffer[length] = '\0';
+    exePath = buffer;
+
+    // what /proc reports once the file we started from has been replaced
+    const string deleted = " (deleted)";
+    if( exePath.size() > deleted.size() &&
+        exePath.compare( exePath.size() - deleted.size(), deleted.size(), deleted ) == 0 )
+        exePath.erase( exePath.size() - deleted.size() );
+    return true;
+}
+
+FILE *openDownload() { return fopen( newExePath().c_str(), "wb" ); }
+void discardDownload() { unlink( newExePath().c_str() ); }
+
+bool installDownload( string *outError ) {
+    if( chmod( newExePath().c_str(), 0755 ) != 0 ||
+        rename( newExePath().c_str(), exePath.c_str() ) != 0 ) {
+        *outError = string( "could not put the new version in place: " ) + strerror( errno );
+        discardDownload();
+        return false;
+    }
+    return true;
+}
+
+void removeLeftovers() { discardDownload(); }
+
+#endif
+
+
+// runs on its own thread, with its own copy of the release
+void downloadAndInstall( YummyLife::Updater::Release inRelease ) {
+    // "https://github.com/owner/repo/releases/download/tag/name"
+    size_t hostStart = inRelease.assetURL.find( "://" );
+    size_t pathStart = hostStart == string::npos ? string::npos
+                                                 : inRelease.assetURL.find( '/', hostStart + 3 );
+    if( pathStart == string::npos ) {
+        updateFailed( "bad download link" );
+        return;
+    }
+
+    FILE *out = openDownload();
+    if( out == NULL ) {
+        updateFailed( "could not write to the game folder" );
+        return;
+    }
+
+    EVP_MD_CTX *hash = EVP_MD_CTX_new();
+    EVP_DigestInit_ex( hash, EVP_sha256(), NULL );
+    bool writeFailed = false;
+
+    httplib::Client cli( inRelease.assetURL.substr( 0, pathStart ) );
+    // GitHub answers with a redirect to where the file is actually stored...
+    cli.set_follow_location( true );
+    // ...a signed link with a '+' in it, which httplib would otherwise rewrite
+    // as %2B, and GitHub then refuses it (403)
+    cli.set_url_encode( false );
+    cli.set_connection_timeout( 10 );
+    cli.set_read_timeout( 30 );
+
+    auto res = cli.Get( inRelease.assetURL.substr( pathStart ),
+        [&]( const char *inData, size_t inLength ) {
+            if( fwrite( inData, 1, inLength, out ) != inLength ) {
+                writeFailed = true;
+                return false;
+            }
+            EVP_DigestUpdate( hash, inData, inLength );
+            updateBytesDone += inLength;
+            return true;
+        } );
+
+    bool closeFailed = fclose( out ) != 0;
+
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int digestLength = 0;
+    EVP_DigestFinal_ex( hash, digest, &digestLength );
+    EVP_MD_CTX_free( hash );
+
+    string error;
+    if( writeFailed || closeFailed ) error = "could not write the download, is the disk full?";
+    else if( !res ) error = "download failed: " + httplib::to_string( res.error() );
+    else if( res->status != 200 ) error = "download failed: GitHub said " + std::to_string( res->status );
+
+    if( error.empty() ) {
+        char hex[EVP_MAX_MD_SIZE * 2 + 1] = "";
+        for( unsigned int i = 0; i < digestLength; i++ )
+            snprintf( &hex[i * 2], 3, "%02x", digest[i] );
+
+        if( updateBytesDone != inRelease.assetSize || inRelease.assetSHA256 != hex ) {
+            std::cerr << "Update: got " << updateBytesDone << " bytes sha256 " << hex
+                      << ", expected " << inRelease.assetSize << " bytes sha256 "
+                      << inRelease.assetSHA256 << "\n";
+            error = "the download was damaged (checksum did not match)";
+        }
+    }
+
+    if( !error.empty() ) {
+        discardDownload();
+        updateFailed( error );
+        return;
+    }
+
+    updateState = YummyLife::Updater::INSTALLING;
+    if( !installDownload( &error ) ) {
+        updateFailed( error );
+        return;
+    }
+
+    std::cout << "Update: " << inRelease.tag << " installed\n";
+    updateState = YummyLife::Updater::DONE;
+}
+
+} // namespace
+
+
+const YummyLife::Updater::Release &YummyLife::Updater::getLatestRelease() {
+    if( latestReleaseFetched ) return latestRelease;
+    latestReleaseFetched = true;
+
+    httplib::Client cli( "https://api.github.com" );
+    cli.set_connection_timeout( 3 );
+    cli.set_read_timeout( 5 );
+    auto res = cli.Get( UPDATE_RELEASE_PATH );
+
+    if( !res || res->status != 200 ) {
+        std::cerr << "Update check: could not get the latest release\n";
+        return latestRelease;
+    }
+
+    try {
+        json release = json::parse( res->body );
+        Release &r = latestRelease;
+
+        r.tag = release.value( "tag_name", "" );
+        r.pageURL = release.value( "html_url", "" );
+        API::parseVersionTag( r.tag.c_str(), &r.major, &r.minor );
+
+        if( release["body"].is_string() ) {
+            // GitHub hands the body back with Windows line endings
+            for( char c : release["body"].get<string>() )
+                if( c != '\r' ) r.notes += c;
+            size_t end = r.notes.find( NOTES_END_MARKER );
+            if( end != string::npos ) r.notes.erase( end );
+        }
+
+        for( auto &asset : release["assets"] ) {
+            if( asset.value( "name", "" ) != UPDATE_ASSET ) continue;
+
+            r.assetURL = asset.value( "browser_download_url", "" );
+            r.assetSize = asset.value( "size", (long long)0 );
+
+            // "sha256:<hex>"
+            string digest = asset["digest"].is_string() ? asset["digest"].get<string>() : "";
+            if( digest.compare( 0, 7, "sha256:" ) == 0 ) {
+                r.assetSHA256 = digest.substr( 7 );
+                for( auto &c : r.assetSHA256 ) c = tolower( c );
+            }
+            break;
+        }
+
+        r.valid = r.major >= 0;
+    }
+    catch( std::exception &e ) {
+        std::cerr << "Update check: bad reply from GitHub: " << e.what() << "\n";
+        latestRelease = Release();
+    }
+
+    return latestRelease;
+}
+
+
+int YummyLife::Updater::getUpdateStatus() {
+    const Release &latest = getLatestRelease();
+    if( !latest.valid ) return -1;
+
+    int currentMinor = 0;
+    sscanf( yumSubVersion, ".%d", &currentMinor );
+
+    if( latest.major != softwareVersionNumber ) return latest.major > softwareVersionNumber ? 2 : 0;
+    return latest.minor > currentMinor ? 1 : 0;
+}
+
+
+bool YummyLife::Updater::canSelfUpdate( string *outReason ) {
+    const Release &latest = getLatestRelease();
+
+    if( !latest.valid ) *outReason = "could not reach GitHub";
+    else if( latest.assetURL.empty() ) *outReason = string( "this release has no " ) + UPDATE_ASSET;
+    else if( latest.assetSHA256.size() != 64 ) *outReason = "GitHub gave no checksum to check the download against";
+    else return findUpdateTarget( outReason );
+
+    return false;
+}
+
+
+void YummyLife::Updater::startUpdate() {
+    int state = updateState;
+    if( state != IDLE && state != FAILED ) return;
+
+    string reason;
+    if( !canSelfUpdate( &reason ) ) {
+        updateFailed( reason );
+        return;
+    }
+
+    updateBytesDone = 0;
+    updateBytesTotal = getLatestRelease().assetSize;
+    {
+        std::lock_guard<std::mutex> lock( updateErrorLock );
+        updateError = "";
+    }
+    updateState = DOWNLOADING;
+
+    std::thread( downloadAndInstall, getLatestRelease() ).detach();
+}
+
+
+YummyLife::Updater::State YummyLife::Updater::getState() {
+    return (State)(int)updateState;
+}
+
+
+void YummyLife::Updater::getProgress( long long *outDone, long long *outTotal ) {
+    *outDone = updateBytesDone;
+    *outTotal = updateBytesTotal;
+}
+
+
+string YummyLife::Updater::getError() {
+    std::lock_guard<std::mutex> lock( updateErrorLock );
+    return updateError;
+}
+
+
+void YummyLife::Updater::relaunch() {
+#if defined(WIN32) || defined(__mac__)
+    // relaunchGame starts whatever is at the path we were started from, which
+    // is now the new version
+    relaunchGame();
+#else
+    // relaunchGame on Linux runs ./OneLifeApp, so start ourselves instead
+    pid_t pid = fork();
+    if( pid < 0 ) return;
+    if( pid == 0 ) {
+        setsid();
+        execl( exePath.c_str(), exePath.c_str(), (char *)NULL );
+        _exit( 1 );
+    }
+    exit( 0 );
+#endif
+}
+
+
+void YummyLife::Updater::cleanupLeftovers() {
+    string ignored;
+    if( findUpdateTarget( &ignored ) ) removeLeftovers();
+}

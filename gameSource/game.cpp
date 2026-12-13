@@ -115,6 +115,7 @@ CustomRandomSource randSource( 34957197 );
 #include "RebirthChoicePage.h"
 #include "SettingsPage.h"
 #include "YumSettingsPage.h"
+#include "YumUpdatePage.h"
 #include "ReviewPage.h"
 #include "TwinPage.h"
 #include "PollPage.h"
@@ -189,6 +190,7 @@ ExtendedMessagePage *extendedMessagePage;
 RebirthChoicePage *rebirthChoicePage;
 SettingsPage *settingsPage;
 YumSettingsPage *yumSettingsPage;
+YumUpdatePage *yumUpdatePage;
 ReviewPage *reviewPage;
 TwinPage *twinPage;
 PollPage *pollPage;
@@ -549,6 +551,7 @@ char hetuwGetConfirmExitKey() {
 
 char yumEscapeConsumed() {
 	if( currentGamePage == yumSettingsPage ) return true;
+	if( currentGamePage == yumUpdatePage ) return true;
 	return HetuwMod::escapeConsumed();
 }
 
@@ -560,6 +563,8 @@ void initDrawString( int inWidth, int inHeight ) {
     toggleTransparentCropping( true );
     
 	HetuwMod::init();
+	// what the last self-update left behind: the old copy, a dead download
+	YummyLife::Updater::cleanupLeftovers();
 	VoiceAudio::init();
     VoiceChat::init();
 	hetuwSetViewSize();
@@ -912,6 +917,7 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
     rebirthChoicePage = new RebirthChoicePage;
     settingsPage = new SettingsPage;
     yumSettingsPage = new YumSettingsPage;
+    yumUpdatePage = new YumUpdatePage;
 
 
     char *reviewURL;
@@ -1032,6 +1038,7 @@ void freeFrameDrawer() {
     delete rebirthChoicePage;
     delete settingsPage;
     delete yumSettingsPage;
+    delete yumUpdatePage;
     delete reviewPage;
     delete twinPage;
     delete pollPage;
@@ -2422,6 +2429,22 @@ currentGamePage->base_makeActive( true );
                 currentGamePage->base_makeActive( true );
                 }
             }
+        else if( currentGamePage == yumUpdatePage ) {
+            if( yumUpdatePage->checkSignal( "back" ) ) {
+                existingAccountPage->setStatus( NULL, false );
+                currentGamePage = existingAccountPage;
+                currentGamePage->base_makeActive( true );
+                }
+            else if( yumUpdatePage->checkSignal( "relaunchFailed" ) ) {
+                // the new version is already in place, a restart by hand
+                // picks it up
+                currentGamePage = finalMessagePage;
+
+                finalMessagePage->setMessageKey( "manualRestartMessage" );
+
+                currentGamePage->base_makeActive( true );
+                }
+            }
         else if( currentGamePage == reviewPage ) {
             if( reviewPage->checkSignal( "back" ) ) {
                 existingAccountPage->setStatus( NULL, false );
@@ -2491,6 +2514,10 @@ currentGamePage->base_makeActive( true );
                 }
             else if( existingAccountPage->checkSignal( "yumSettings" ) ) {
                 currentGamePage = yumSettingsPage;
+                currentGamePage->base_makeActive( true );
+                }
+            else if( existingAccountPage->checkSignal( "yumUpdate" ) ) {
+                currentGamePage = yumUpdatePage;
                 currentGamePage->base_makeActive( true );
                 }
             else if( existingAccountPage->checkSignal( "review" ) ) {
