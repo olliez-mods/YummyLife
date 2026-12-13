@@ -1459,7 +1459,7 @@ void Phex::chatCmdBLOCK(std::vector<std::string> input) {
 }
 
 void Phex::chatCmdLIFE(std::vector<std::string> input) {
-	if (bSendFakeLife) {
+	if (bSendFakeLife && HetuwMod::ourLiveObject != NULL) {
 		sendServerLife(HetuwMod::ourLiveObject->id);
 	}
 }
@@ -2095,7 +2095,10 @@ void Phex::joinChannel(std::string inChannelName) {
 	tcp.send("JOIN "+channelName);
 	mainChatWindow.clear();
 	tcp.send("GETLAST "+channelName+" 30");
-	sendServerLife(bSendFakeLife ? 1 : HetuwMod::ourLiveObject->id);
+	// Phex can come online after we already died (quick /die), when we have
+	// no life; the next birth sends it instead
+	if (bSendFakeLife) sendServerLife(1);
+	else if (HetuwMod::ourLiveObject != NULL) sendServerLife(HetuwMod::ourLiveObject->id);
 	if (!HetuwMod::phexSkipTOS) {
 		tcp.send("USER_CMD tos");
 	}
