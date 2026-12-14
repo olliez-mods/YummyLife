@@ -191,8 +191,8 @@ static std::vector<Word> parseInline( const std::string &inText, int inBaseStyle
 YumUpdatePage::YumUpdatePage()
         : mNotesHeight( 0 ), mScroll( 0 ), mRelaunchCountdown( -1 ),
           mBackButton( mainFont, -500, -300, "BACK" ),
-          mBrowserButton( mainFont, -60, -300, "OPEN IN BROWSER" ),
-          mUpdateButton( mainFont, 440, -300, "UPDATE NOW" ) {
+          mBrowserButton( mainFont, 420, -300, "OPEN IN BROWSER" ),
+          mUpdateButton( mainFont, 0, -300, "UPDATE NOW" ) {
 
     TextButton *buttons[] = { &mBackButton, &mBrowserButton, &mUpdateButton };
     for( TextButton *button : buttons ) {
