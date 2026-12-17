@@ -16,6 +16,8 @@ set(CLIENT_SOURCE_FILES
     gameSource/yummyLife.cpp
     gameSource/yummyGPS.cpp
     gameSource/yummyBow.cpp
+    gameSource/gestureRecognizer.cpp
+    gameSource/touchControls.cpp
     gameSource/yumBlob.cpp
     gameSource/yumConfig.cpp
     gameSource/yumRebirthComponent.cpp

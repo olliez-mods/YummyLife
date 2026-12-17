@@ -1,5 +1,6 @@
 #include "downloadProcess.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <string>
@@ -181,3 +182,23 @@ void downloadCancel() {
 
 
 #endif
+
+
+
+std::string downloadErrorText( int inCode ) {
+    if( inCode == 127 ) {
+        return "Download failed:  curl is not installed.";
+        }
+    if( inCode == 22 ) {
+        return "Download failed:  the server doesn't have that address.";
+        }
+    if( inCode == 6 || inCode == 7 ) {
+        return "Download failed:  could not reach the server.";
+        }
+    if( inCode == 28 ) {
+        return "Download failed:  timed out.";
+        }
+    char text[64];
+    snprintf( text, sizeof( text ), "Download failed (curl error %d).", inCode );
+    return text;
+    }

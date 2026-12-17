@@ -1,3 +1,4 @@
+#include <string.h>
 #include "minorGems/game/gameGraphics.h"
 
 #include "SpriteGL.h"
@@ -346,39 +347,17 @@ void drawQuads( int inNumQuads, double inVertices[],
 
     double *triangleVertices = quadVertsToTriangles( inNumQuads, inVertices );
     
-    float *triangleVertexColors = new float[ 3 * inNumQuads * 6 ];
+    // YummyLife: four components per color, like drawTrianglesColor reads
+    float *triangleVertexColors = new float[ 4 * inNumQuads * 6 ];
+    
+    static const int corners[6] = { 0, 1, 2, 0, 2, 3 };
     
     for( int i=0; i<inNumQuads; i++ ) {
-        
-        int skipQC = 12 * i;
-        
-        int skipTC = 18 * i;
-        
-        // first 0, 1, 2
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC];
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 1];
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 2];
-
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 3];
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 4];
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 5];
-
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 6];
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 7];
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 8];
-
-        // then 0, 2, 3
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC];
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 1];
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 2];
-
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 6];
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 7];
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 8];
-
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 9];
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 10];
-        triangleVertexColors[ skipTC++ ] = inVertexColors[skipQC + 11];
+        for( int v=0; v<6; v++ ) {
+            memcpy( &( triangleVertexColors[ 4 * ( 6 * i + v ) ] ),
+                    &( inVertexColors[ 4 * ( 4 * i + corners[v] ) ] ),
+                    4 * sizeof( float ) );
+            }
         }
     
     drawTrianglesColor( inNumQuads * 2, triangleVertices, 

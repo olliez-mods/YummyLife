@@ -18,6 +18,7 @@
 #define SYNC_SOURCE_OHOL 0
 #define SYNC_SOURCE_AHAP 1
 #define SYNC_SOURCE_CUSTOM 2
+#define SYNC_SOURCE_2HOL 3
 
 
 #define SYNC_IDLE 0
@@ -129,6 +130,16 @@ char syncStartReplace();
 
 // compares a waiting download again, the data may have been edited since
 void syncRecheckPlan();
+
+// a fresh copy of the newest version in inDir, without the mirror: finds the
+// version, downloads, unpacks and ends in SYNC_DONE
+char syncStartInstall( int inSource, const char *inDir );
+
+// removes what syncStartInstall put in inDir, apart from the settings, and ends in SYNC_DONE
+char syncStartRemove( const char *inDir );
+
+// how much of the download has arrived
+long syncGetDownloadedBytes();
 
 // not while replacing
 void syncCancel();

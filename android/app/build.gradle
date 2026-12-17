@@ -1,0 +1,73 @@
+plugins { id "com.android.application" }
+
+// Downloads, libraries and build output, outside the repo. See ../build.sh
+def ylDir = System.getenv("YL_ANDROID_DIR") ?: "${System.getenv('HOME')}/yl-android"
+layout.buildDirectory = file("${ylDir}/build/app")
+
+// v438.10 with androidPatch 2 is 438.10.2, versionCode 43801002: a merge bumps versionNumber
+// and resets yumSubVersion, a new yumSubVersion resets androidPatch
+def gameCpp = file("../../gameSource/game.cpp").text
+def versionNumber = (gameCpp =~ /int versionNumber *= *(\d+);/)[0][1] as int
+def yumSub = (gameCpp =~ /yumSubVersion *= *"(?:\.(\d+))?";/)[0][1] ?: "0"
+
+// the release key, never in the repo, see keystore.properties.example
+def keystoreFile = rootProject.file("keystore.properties")
+def keystore = new Properties()
+if (keystoreFile.exists()) keystoreFile.withInputStream { keystore.load(it) }
+
+android {
+    namespace "com.yummylife.client"
+    compileSdk 35
+    ndkVersion "28.2.13676358"
+
+    defaultConfig {
+        applicationId "com.yummylife.client"
+        minSdk 24
+        targetSdk 35
+        def patch = androidPatch as int
+        versionCode versionNumber * 100000 + (yumSub as int) * 100 + patch
+        versionName "${versionNumber}.${yumSub}" + (patch > 0 ? ".${patch}" : "")
+        ndk { abiFilters = (System.getenv("YL_ABIS") ?: "arm64-v8a,x86_64").split(",") as Set }
+        externalNativeBuild {
+            cmake {
+                targets "main"
+                arguments "-DANDROID_STL=c++_shared", "-DYL_ANDROID_DIR=${ylDir}"
+            }
+        }
+    }
+    signingConfigs {
+        release {
+            if (keystoreFile.exists()) {
+                storeFile rootProject.file(keystore.storeFile)
+                storePassword keystore.storePassword
+                keyAlias keystore.keyAlias
+                keyPassword keystore.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig keystoreFile.exists() ? signingConfigs.release : null
+            // the same code as the desktop release: -O0 and asserts kept
+            externalNativeBuild { cmake {
+                arguments "-DCMAKE_BUILD_TYPE=Debug",
+                    System.getenv("PREVIEW_BUILD") == "true" ? "-DPREVIEW_BUILD=ON" : "-DPREVIEW_BUILD=OFF"
+            } }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path file("../../CMakeLists.txt")
+            version "3.31.6"
+            buildStagingDirectory file("${ylDir}/build/cxx")
+        }
+    }
+    buildFeatures { prefab true }
+    // our own files, from bundleData.sh
+    sourceSets.main.assets.srcDir "${ylDir}/bundle"
+    androidResources { noCompress "zip" }
+}
+
+dependencies {
+    implementation fileTree(dir: "${ylDir}/libs", include: ["SDL3-*.aar"])
+}

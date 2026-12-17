@@ -30,6 +30,10 @@
 
 #include "SingleTextureGL.h"
 
+#ifdef __ANDROID__
+#include <vector>
+#endif
+
 
 SimpleVector<SingleTextureGL *> SingleTextureGL::sAllLoadedTextures;
 
@@ -196,6 +200,19 @@ SingleTextureGL::~SingleTextureGL() {
 
 
 
+
+
+#ifdef __ANDROID__
+// black with this alpha, which is what desktop GL makes of GL_ALPHA data
+static std::vector<unsigned char> alphaToRGBA( const unsigned char *inAlpha,
+                                               unsigned int inNumPixels ) {
+    std::vector<unsigned char> rgba( inNumPixels * 4, 0 );
+    for( unsigned int i=0; i<inNumPixels; i++ ) {
+        rgba[ i * 4 + 3 ] = inAlpha[i];
+        }
+    return rgba;
+    }
+#endif
 
 
 void SingleTextureGL::setTextureData( Image *inImage ) {
@@ -402,6 +419,16 @@ void SingleTextureGL::setTextureData( unsigned char *inBytes,
         internalTexFormat = GL_RGBA;
         texDataFormat = GL_ALPHA;
         }
+
+#ifdef __ANDROID__
+    // GLES can't convert formats while uploading
+    std::vector<unsigned char> expanded;
+    if( inAlphaOnly ) {
+        expanded = alphaToRGBA( inBytes, inWidth * inHeight );
+        inBytes = expanded.data();
+        texDataFormat = GL_RGBA;
+        }
+#endif
     
 
 	glBindTexture( GL_TEXTURE_2D, mTextureID );
@@ -477,6 +504,15 @@ void SingleTextureGL::replaceTextureData( unsigned char *inBytes,
     if( inAlphaOnly ) {
         texDataFormat = GL_ALPHA;
         }
+
+#ifdef __ANDROID__
+    std::vector<unsigned char> expanded;
+    if( inAlphaOnly ) {
+        expanded = alphaToRGBA( inBytes, inWidth * inHeight );
+        inBytes = expanded.data();
+        texDataFormat = GL_RGBA;
+        }
+#endif
 
 
     glBindTexture( GL_TEXTURE_2D, mTextureID );

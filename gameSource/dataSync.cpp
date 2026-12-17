@@ -410,6 +410,9 @@ const char *syncGetSourceName( int inSource ) {
     if( inSource == SYNC_SOURCE_AHAP ) {
         return "AHAP";
         }
+    if( inSource == SYNC_SOURCE_2HOL ) {
+        return "2HOL";
+        }
     return "Custom";
     }
 
@@ -443,6 +446,10 @@ static std::string getRepoURL( int inSource ) {
     if( inSource == SYNC_SOURCE_AHAP ) {
         setting = "syncAHAPRepo";
         fallback = "https://github.com/jasonrohrer/AnotherPlanetData";
+        }
+    else if( inSource == SYNC_SOURCE_2HOL ) {
+        setting = "sync2HOLRepo";
+        fallback = "https://github.com/twohoursonelife/OneLifeData7";
         }
     else if( inSource == SYNC_SOURCE_CUSTOM ) {
         setting = "syncCustomRepo";
@@ -578,6 +585,11 @@ static size_t planNext = 0;
 static std::string backupList;
 static char dataReplaced = false;
 
+// installing into this folder, "" when syncing
+static std::string installDir;
+// written last, so a broken install never looks finished
+static std::string installVersion;
+
 static std::vector<std::string> cleanFiles;
 static std::vector<std::string> cleanDirs;
 static size_t cleanNext = 0;
@@ -587,6 +599,7 @@ static int afterCleaning = SYNC_IDLE;
 
 
 static void fail( const std::string &inMessage ) {
+    installDir.clear();
     if( archive != NULL ) {
         gzclose( archive );
         archive = NULL;
@@ -594,27 +607,6 @@ static void fail( const std::string &inMessage ) {
     state = SYNC_FAILED;
     status = inMessage;
     printf( "Sync failed:  %s\n", inMessage.c_str() );
-    }
-
-
-
-static std::string describeDownloadError( int inCode ) {
-    if( inCode == 127 ) {
-        return "Download failed:  curl is not installed.";
-        }
-    if( inCode == 22 ) {
-        return "Download failed:  the server doesn't have that address.";
-        }
-    if( inCode == 6 || inCode == 7 ) {
-        return "Download failed:  could not reach the server.";
-        }
-    if( inCode == 28 ) {
-        return "Download failed:  timed out.";
-        }
-    char *text = autoSprintf( "Download failed (curl error %d).", inCode );
-    std::string result = text;
-    delete [] text;
-    return result;
     }
 
 
@@ -658,7 +650,7 @@ char syncStartFetchVersions( int inSource ) {
     std::string url = repo + ".git/info/refs?service=git-upload-pack";
 
     if( ! downloadStart( url.c_str(), SYNC_TAG_LIST ) ) {
-        fail( "Could not start curl, check the repository address." );
+        fail( "Could not start the download, check the repository address." );
         return false;
         }
     state = SYNC_FETCHING;
@@ -708,6 +700,7 @@ static void readVersionList() {
         if( ( fetchSource == SYNC_SOURCE_OHOL && prefix != "OneLife_v" ) ||
             ( fetchSource == SYNC_SOURCE_AHAP &&
               prefix != "AnotherPlanet_v" ) ||
+            ( fetchSource == SYNC_SOURCE_2HOL && prefix != "2HOL_v" ) ||
             ! seen.insert( tag ).second ) {
             continue;
             }
@@ -833,7 +826,7 @@ static void beginDownload() {
     std::string url = planRepo + "/archive/refs/tags/" + planTag + ".tar.gz";
 
     if( ! downloadStart( url.c_str(), SYNC_ARCHIVE ) ) {
-        fail( "Could not start curl." );
+        fail( "Could not start the download." );
         return;
         }
     state = SYNC_DOWNLOADING;
@@ -1042,9 +1035,21 @@ static char unpackOne() {
         }
     std::string path = getUnpackPath( name );
 
+    if( installDir.size() > 0 ) {
+        // what only data makers use
+        if( path.compare( 0, 10, "soundsRaw/" ) == 0 ||
+            path.compare( 0, 8, "scripts/" ) == 0 ) {
+            return false;
+            }
+        if( path == "dataVersionNumber.txt" ) {
+            installVersion = data;
+            return false;
+            }
+        }
     if( path.size() > 0 ) {
-        if( ! writeFile( std::string( SYNC_INCOMING_DIR ) + "/" + path,
-                         data ) ) {
+        std::string dir = installDir.size() > 0 ? installDir : SYNC_INCOMING_DIR;
+
+        if( ! writeFile( dir + "/" + path, data ) ) {
             fail( "Could not write " + path + ", is the disk full?" );
             return false;
             }
@@ -1100,10 +1105,34 @@ char syncStartFromMirror() {
 
 
 
+static void finishInstall() {
+    if( ! isDirectory( installDir + "/objects" ) || installVersion.size() == 0 ) {
+        fail( "That archive doesn't look like game data." );
+        return;
+        }
+    if( planSource == SYNC_SOURCE_AHAP && ! pathExists( installDir + "/isAHAP.txt" ) ) {
+        writeFile( installDir + "/isAHAP.txt", "1" );
+        }
+    if( ! writeFile( installDir + "/dataVersionNumber.txt", installVersion ) ) {
+        fail( "Could not finish, is the disk full?" );
+        return;
+        }
+    installDir.clear();
+    state = SYNC_DONE;
+    status = "Installed " + planTag;
+    }
+
+
+
 static void finishUnpack() {
     gzclose( archive );
     archive = NULL;
     remove( SYNC_ARCHIVE );
+
+    if( installDir.size() > 0 ) {
+        finishInstall();
+        return;
+        }
 
     std::string incoming = SYNC_INCOMING_DIR;
 
@@ -1325,6 +1354,7 @@ void syncCancel() {
         }
     downloadCancel();
     datesFetching = false;
+    installDir.clear();
 
     if( archive != NULL ) {
         gzclose( archive );
@@ -1345,7 +1375,7 @@ int syncStep() {
         int result = downloadPoll( &code );
 
         if( result == DOWNLOAD_FAILED ) {
-            fail( describeDownloadError( code ) );
+            fail( downloadErrorText( code ) );
             }
         else if( result == DOWNLOAD_DONE ) {
             if( state == SYNC_DOWNLOADING ) {
@@ -1360,6 +1390,10 @@ int syncStep() {
                 else {
                     state = SYNC_VERSIONS_READY;
                     status = "";
+
+                    if( installDir.size() > 0 ) {
+                        syncStartDownload( 0 );
+                        }
                     }
                 }
             }
@@ -1424,6 +1458,59 @@ int syncStep() {
 
 int syncGetState() {
     return state;
+    }
+
+
+
+char syncStartInstall( int inSource, const char *inDir ) {
+    if( ! syncStartFetchVersions( inSource ) ) {
+        return false;
+        }
+    installDir = inDir;
+    installVersion.clear();
+    status = "Finding the newest version";
+    return true;
+    }
+
+
+
+char syncStartRemove( const char *inDir ) {
+    if( state == SYNC_REPLACING || state == SYNC_CLEANING || dataReplaced ) {
+        return false;
+        }
+    syncCancel();
+    std::string dir = inDir;
+    // first, so a removal cut short reads as not downloaded
+    remove( ( dir + "/dataVersionNumber.txt" ).c_str() );
+
+    static const char *data[] = {
+        "animations", "categories", "contentSettings", "faces", "ground",
+        "groundTileCache", "music", "objects", "overlays", "reverbCache",
+        "scenes", "sounds", "sprites", "transitions", "tutorialMaps",
+        "isAHAP.txt" };
+    cleanFiles.clear();
+    cleanDirs.clear();
+    cleanNext = 0;
+    afterCleaning = SYNC_DONE;
+    for( const char *name : data ) {
+        std::string path = dir + "/" + name;
+        if( isDirectory( path ) ) {
+            listTree( "", path, &cleanFiles, &cleanDirs, true );
+            cleanDirs.push_back( path );
+            }
+        else if( pathExists( path ) ) {
+            cleanFiles.push_back( path );
+            }
+        }
+    state = SYNC_CLEANING;
+    status = "Removing the game data";
+    return true;
+    }
+
+
+
+long syncGetDownloadedBytes() {
+    return state == SYNC_DOWNLOADING ? getFileSize( SYNC_ARCHIVE ) : 0;
     }
 
 

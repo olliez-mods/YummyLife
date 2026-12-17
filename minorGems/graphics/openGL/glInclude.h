@@ -4,6 +4,11 @@
 #include <OpenGL/glu.h>
 
 
+#elif defined(__ANDROID__)
+
+#include "android/compat/glesCompat.h"
+
+
 #elif defined(RASPBIAN)
 
 // GL ES

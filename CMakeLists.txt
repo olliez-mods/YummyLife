@@ -193,6 +193,28 @@ elseif(APPLE)
     find_package(PNG REQUIRED)
     target_link_libraries(YummyEditor_mac PNG::PNG)
 
+elseif(ANDROID)
+    # Built by android/build.sh through Gradle, which provides SDL3 and
+    # YL_ANDROID_DIR (where the OpenSSL builds are). android/compat stands in for
+    # SDL 1.2 and desktop GL; GLES picks the engine's own GLES 1.1 drawing code.
+    # LINUX stays undefined, it means X11, xclip and zenity.
+    add_definitions(-DGLES -DCPPHTTPLIB_OPENSSL_SUPPORT)
+
+    # the game picker downloads the data, desktop doesn't have it yet
+    add_library(main SHARED ${CLIENT_SOURCE_FILES} ${MINORGEMS_SOURCE_FILES}
+        android/compat/sdl12.cpp gameSource/GamePickerPage.cpp gameSource/dataSync.cpp
+        gameSource/downloadProcessAndroid.cpp)
+    # char is unsigned on ARM, and the game stores -1 in it
+    target_compile_options(main PRIVATE ${CLIENT_COMPILE_OPTIONS}
+        -w -fsigned-char -Wno-c++11-narrowing)
+    target_include_directories(main PRIVATE android/compat
+        "${YL_ANDROID_DIR}/openssl/${ANDROID_ABI}/include")
+
+    find_package(SDL3 REQUIRED CONFIG)
+    target_link_libraries(main SDL3::SDL3 GLESv1_CM EGL log android z
+        "${YL_ANDROID_DIR}/openssl/${ANDROID_ABI}/lib/libssl.a"
+        "${YL_ANDROID_DIR}/openssl/${ANDROID_ABI}/lib/libcrypto.a" ${CMAKE_DL_LIBS})
+    yummylife_voice(main)
 else()
     add_definitions(-DLINUX -DCPPHTTPLIB_OPENSSL_SUPPORT)
 

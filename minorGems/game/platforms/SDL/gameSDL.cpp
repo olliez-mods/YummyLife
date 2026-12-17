@@ -26,7 +26,14 @@ int mainFunction( int inArgCount, char **inArgs );
 // Windows: set by relaunchGame for the copy it starts
 #define RELAUNCH_WAIT_PID_VAR "MG_RELAUNCH_WAIT_PID"
 
+#ifdef __ANDROID__
+#include "android/compat/androidApp.h"
+#endif
+
 int main( int inArgCount, char **inArgs ) {
+#ifdef __ANDROID__
+    androidEnterGameFolder();
+#endif
     return mainFunction( inArgCount, inArgs );
     }
 
@@ -99,9 +106,11 @@ int main( int inArgCount, char **inArgs ) {
 static CustomRandomSource randSource( 34957197 );
 
 
-#ifdef RASPBIAN
+#if defined(RASPBIAN) || defined(__ANDROID__)
 
+#ifdef RASPBIAN
 #include "minorGems/graphics/openGL/RaspbianGLSurface.cpp"
+#endif
 
 // demo code panel uses non-GLES code
 void showDemoCodePanel( ScreenGL *inScreen, const char *inFontTGAFileName,
@@ -1413,6 +1422,10 @@ char isSoundRunning() {
 
 
 void handleTooWide() {
+#ifdef __ANDROID__
+    gameWidth = baseGameWidth;
+    gameHeight = baseGameHeight;
+#endif
     if( isNonIntegerScalingAllowed() ) {
         
         double screenRatio = (double)screenWidth / (double)screenHeight;
@@ -1434,6 +1447,12 @@ void handleTooWide() {
 
             // if screen too narrow, this is already handled elsewhere
             }
+#ifdef __ANDROID__
+        else if( screenRatio < gameRatio ) {
+            // unfolded, fill it instead of adding bars
+            gameHeight = (int)( gameWidth / screenRatio );
+            }
+#endif
         }
     }
 
@@ -1603,6 +1622,15 @@ static void showMessage( const char *inAppName,
 
 
 
+#elif defined(__ANDROID__)
+
+static void showMessage( const char *inAppName,
+                         const char *inTitle, const char *inMessage,
+                         char inError = false ) {
+    androidShowMessage( inTitle, inMessage );
+    }
+
+
 #elif defined(LINUX)
 
 #include <unistd.h>
@@ -1681,7 +1709,7 @@ static void showMessage( const char *inAppName,
 
 
 
-#if defined(__mac__) || defined(LINUX)
+#if defined(__mac__) || defined(LINUX) || defined(__ANDROID__)
 // YumyLife
 static void redirectStdioToFile( const char *inFileName, FILE *inStream ) {
     FILE *testFile = fopen( inFileName, "w" );
@@ -1992,7 +2020,7 @@ int mainFunction( int inNumArgs, char **inArgs ) {
     #endif
 
 
-    #if defined(__mac__) || defined(LINUX)
+    #if defined(__mac__) || defined(LINUX) || defined(__ANDROID__)
         // Do this after the __mac__ block above:  Finder launches app bundles
         // with the working directory set to /, and only that block has chdir'd
         // us into the game folder where these files belong (and where
@@ -5677,7 +5705,7 @@ char isClipboardSupported() {
         clipboardSupportKnown = true;
         }
     return clipboardSupport;
-#elif defined(__mac__)
+#elif defined(__mac__) || defined(__ANDROID__)
     return true;
 #elif defined(WIN32)
     return true;
@@ -5690,7 +5718,7 @@ char isClipboardSupported() {
 char isURLLaunchSupported() {
 #ifdef LINUX
     return true;
-#elif defined(__mac__)
+#elif defined(__mac__) || defined(__ANDROID__)
     return true;
 #elif defined(WIN32)
     return true;
@@ -5913,6 +5941,20 @@ void launchURL( char *inURL ) {
     }
 
 
+
+#elif defined(__ANDROID__)
+
+char *getClipboardText() {
+    return androidGetClipboard();
+    }
+
+void setClipboardText( const char *inText ) {
+    androidSetClipboard( inText );
+    }
+
+void launchURL( char *inURL ) {
+    androidOpenURL( inURL );
+    }
 
 #else
 // unsupported platform

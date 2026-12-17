@@ -475,7 +475,8 @@ static void makeCornerColorsGray( GLfloat inSquareColors[4*4] ) {
 // NOTE
 // the GLES version of this is experimental and broken in terms of 
 // rotations and center offsets
-#ifdef GLES
+// (YummyLife: the normal version works on Android as it is)
+#if defined(GLES) && !defined(__ANDROID__)
 
 
 // opt (found with profiler)

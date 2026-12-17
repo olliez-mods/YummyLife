@@ -170,6 +170,10 @@ class SpriteGL{
             // need to renable client states later
             sStateSet = false;
             SingleTextureGL::disableTexturing();
+#ifdef GLES
+            // YummyLife: it has points for one sprite, drawing more reads past it
+            glDisableClientState( GL_TEXTURE_COORD_ARRAY );
+#endif
             }
 
         

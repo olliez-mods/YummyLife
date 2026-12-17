@@ -1865,7 +1865,12 @@ void ScreenGL::start() {
                     }
                 }
             else if( event.type == SDL_VIDEORESIZE ) {
-                if( ! mFullScreen &&
+#ifdef __ANDROID__
+                char canResize = true;
+#else
+                char canResize = ! mFullScreen;
+#endif
+                if( canResize &&
                     event.resize.w >= 320 && event.resize.h >= 240 ) {
                     windowResizePending = true;
                     pendingResizeW = event.resize.w;
@@ -2168,10 +2173,14 @@ void ScreenGL::start() {
                 mWide = pendingResizeW;
                 mHigh = pendingResizeH;
 
+#ifdef __ANDROID__
+                callbackResize( mWide, mHigh );
+#else
                 // SDL 1.2 loses the GL context on resize
                 setupSurface();
                 callbackResize( mWide, mHigh );
                 SingleTextureGL::contextChanged();
+#endif
 
                 gameWindowResized( mWide, mHigh );
                 }
