@@ -662,6 +662,7 @@ void step() {
         net->keepAlive();
         }
     handleEvents();
+    VoiceAudio::retryMicrophone();
 
     double now = game_getCurrentTime();
     if( alive && now >= nextRequest && Phex::isReadyForVoice() ) {

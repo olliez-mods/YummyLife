@@ -1,5 +1,9 @@
 #include "TextField.h"
 
+#ifdef __ANDROID__
+#include "android/compat/androidApp.h"
+#endif
+
 #include <string.h>
 #include <string>
 
@@ -1194,6 +1198,10 @@ void TextField::focus() {
     sFocusedTextField = this;
 
     mContentsHidden = false;
+
+#ifdef __ANDROID__
+    androidShowKeyboard( true );
+#endif
     }
 
 
@@ -1209,6 +1217,9 @@ void TextField::unfocus() {
 
     if( sFocusedTextField == this ) {
         sFocusedTextField = NULL;
+#ifdef __ANDROID__
+        androidShowKeyboard( false );
+#endif
         if( mFireOnLeave ) {
             fireActionPerformed( this );
             }

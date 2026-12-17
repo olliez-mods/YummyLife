@@ -250,6 +250,9 @@ public:
 
 	static const int defaultViewWidth = 1280;
 	static const int defaultViewHeight = 720;
+	static int fittedViewWidth;
+	static int fittedViewHeight;
+	static void fitScreen( double heightFraction );
 
 	static constexpr int spriteBodyWhiteID = 53;
 
@@ -494,6 +497,14 @@ public:
 	static void livingLifeDraw();
 	static bool livingLifeKeyDown(unsigned char inASCII);
 	static bool livingLifeKeyUp(unsigned char inASCII);
+
+	// for TouchControls
+	static void toggleMap() { bDrawMap = !bDrawMap; }
+	static bool gridIsShown() { return bDrawGrid; }
+	static bool isWaitingForTyping() { return bDrawInputString || bNextCharForHome; }
+	static std::string getTypedString() { return bDrawInputString ? tempInputString : ""; }
+	static void removeSearches( bool onlyLast );
+	static bool hasSearches() { return searchWordList.size() > 0; }
 	static bool livingLifeSpecialKeyDown(unsigned char inKeyCode);
 	static bool livingLifePageMouseDown( float mX, float mY );
 	static void moveToAndClickTile(int tileX, int tileY, bool alpha);
@@ -516,6 +527,7 @@ public:
 	static bool tileHasClosedDoor(int x, int y);
 	static bool dirIsSafeToWalk(int x, int y, int dir);
 	static bool findNextMove(int &x, int &y, int dir);
+	static int stepFrom(int &x, int &y, int dir);
 
 	static bool drawPhexLeaderboardName(doublePair pos, int lifeId, float scale, std::string missingText = "");
 

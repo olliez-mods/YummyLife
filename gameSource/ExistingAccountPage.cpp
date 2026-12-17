@@ -1,3 +1,6 @@
+#ifdef __ANDROID__
+#include "android/compat/androidApp.h"
+#endif
 #include "ExistingAccountPage.h"
 
 #include "message.h"
@@ -365,6 +368,14 @@ ExistingAccountPage::ExistingAccountPage()
 
     mUpdateYummyLifeButton.addActionListener( this );
 
+    mChangeGameButton = NULL;
+#ifdef __ANDROID__
+    mChangeGameButton = new TextButton( mainFont, 450, -60, "CHANGE GAME" );
+    setButtonStyle( mChangeGameButton );
+    addComponent( mChangeGameButton );
+    mChangeGameButton->addActionListener( this );
+#endif
+
     mDisableCustomServerButton.addActionListener( this );
 
     mChangeAccountButton.setVisible( true );
@@ -469,6 +480,7 @@ ExistingAccountPage::ExistingAccountPage()
           
         
 ExistingAccountPage::~ExistingAccountPage() {
+    delete mChangeGameButton;
     }
 
 
@@ -834,6 +846,12 @@ void ExistingAccountPage::step() {
 
 
 void ExistingAccountPage::actionPerformed( GUIComponent *inTarget ) {
+#ifdef __ANDROID__
+    if( inTarget == mChangeGameButton ) {
+        androidChangeGame();
+        return;
+        }
+#endif
     if( inTarget == &mLoginButton ) {
         forceCompleteTutorial();
         processLogin( true, "done" );

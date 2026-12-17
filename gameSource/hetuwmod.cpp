@@ -28,6 +28,7 @@
 #include "voiceAudio.h"
 #include "voiceChat.h"
 #include "voicePanel.h"
+#include "touchControls.h"
 
 #include "yummyLife.h"
 #include "yummyGPS.h"
@@ -55,6 +56,8 @@ int HetuwMod::maxObjects;
 
 int HetuwMod::viewWidth;
 int HetuwMod::viewHeight;
+int HetuwMod::fittedViewWidth = defaultViewWidth;
+int HetuwMod::fittedViewHeight = defaultViewHeight;
 double HetuwMod::viewWidthToHeightFactor;
 double HetuwMod::viewHeightToWidthFactor;
 
@@ -1055,7 +1058,6 @@ void HetuwMod::initSettings() {
 
 	// YummyLife: from here...
 	const char *yummyGroupComment1 = "\n// ======== YummyLife Config ========\n";
-	const char *yummyGroupComment2 =   "// ^^^^^^^^ YummyLife Config ^^^^^^^^\n\n";
 	yumConfig::registerSetting("init_store_eaten_yums", bStoreEatenYums, {preComment: yummyGroupComment1, postComment: " // Store the eaten foods in 'lastYums.txt' so findYum works accross restarts"});
 	yumConfig::registerSetting("init_enable_gallery", bGalleryEnabled, {postComment: " // Should the main menu gallery be enabled"});
 	yumConfig::registerSetting("death_screen_opacity", iDeathScreenOpacity, {postComment: " // Opacity of the death screen (0-100), 0 = disabled"});
@@ -1096,7 +1098,21 @@ void HetuwMod::initSettings() {
 	};
 	yumConfig::registerMappedSetting("restore_statue_speech", iStatueSpeechMode, statueSpeechModeMap, {postComment: " // last words on rocket statues, which the server no longer speaks: off, hover, click"});
 	yumConfig::registerSetting("log_chat", HetuwMod::bPrintChatLogToFile, {postComment: " // write speech to " hetuwLogFileName});
-	yumConfig::registerScaledSetting("qol_text_scale", qolTextScale, 10, 0.0f, 1.0f, {postComment: " // text size of the chat log overlay, 10 = full size, default 7"});
+	yumConfig::registerScaledSetting("qol_text_scale", qolTextScale, 10, 0.0f, 1.0f, {postComment: " // text size of the chat log overlay, 10 = full size, default 7\n" "// ^^^^^^^^ YummyLife Config ^^^^^^^^\n"});
+
+	yumConfig::registerSetting("touch_controls", TouchControls::enabled, {preComment: "// ======== Touch Controls ========\n", postComment: " // EXPERIMENTAL: play with gestures, the left mouse button is a finger"});
+	yumConfig::registerSetting("touch_debug", TouchControls::debug, {postComment: " // with touch_controls on, show fingers and gestures and write touchLog.txt"});
+	yumConfig::registerSetting("key_touch_second_finger", TouchControls::secondFingerKey, {postComment: " // with touch_controls on, hold to rest a finger on the side the mouse isn't pressing"});
+	yumConfig::registerSetting("touch_tap_slop", TouchControls::tapSlop, {postComment: " // how far a finger can slip and still tap, in pixels of a 1280 wide screen"});
+	yumConfig::registerSetting("touch_swipe_distance", TouchControls::swipeDistance, {postComment: " // shortest swipe, in the same pixels"});
+	yumConfig::registerSetting("touch_swipe_ms", TouchControls::swipeMs, {postComment: " // slowest swipe on the left side, anything slower steers"});
+	yumConfig::registerSetting("touch_hold_ms", TouchControls::holdMs, {postComment: " // longest tap"});
+	yumConfig::registerSetting("touch_straight_degrees", TouchControls::straightDegrees, {postComment: " // the joystick walks straight within this angle of up, down, left and right, 0 is off"});
+	yumConfig::registerSetting("touch_menu_open_ms", TouchControls::menuMs, {postComment: " // holding still this long opens the menu on the other side"});
+	yumConfig::registerSetting("touch_rest_ms", TouchControls::restMs, {postComment: " // holding the right side still this long lets the left side aim"});
+	yumConfig::registerSetting("touch_walk_ahead", TouchControls::steerTiles, {postComment: " // how many tiles ahead steering aims"});
+	yumConfig::registerSetting("touch_aim_percent", TouchControls::aimPercent, {postComment: " // how far the special target slides, the same way"});
+	yumConfig::registerSetting("touch_help_seen", TouchControls::helpSeen, {postComment: " // no shows the touch help again on the next life\n" "// ^^^^^^^^ Touch Controls ^^^^^^^^\n"});
 	// ... to here
 
 	static std::map<std::string, int> drawNamesMap = {
@@ -1104,7 +1120,7 @@ void HetuwMod::initSettings() {
 		{"first", 1},
 		{"full", 2}
 	};
-	yumConfig::registerMappedSetting("init_show_names", iDrawNames, drawNamesMap, {preComment: yummyGroupComment2, postComment: " // none, first, or full"});
+	yumConfig::registerMappedSetting("init_show_names", iDrawNames, drawNamesMap, {postComment: " // none, first, or full"});
 	yumConfig::registerSetting("init_show_selectedplayerinfo", bDrawSelectedPlayerInfo, {postComment: " // draw names bigger and show age when hovering over a player"});
 	yumConfig::registerSetting("init_show_cords", bDrawCords);
 	static std::map<std::string, int> drawPlayersInRangePanelMap = {
@@ -1342,6 +1358,7 @@ void HetuwMod::initOnBirth() { // will be called from LivingLifePage.cpp
 	Phex::onBirth();
 	VoiceChat::onBirth();
 	VoicePanel::close();
+	TouchControls::reset();
 
 	namesSeen.clear();
 	if (autoNameMode == NAME_MODE_SHUFFLE) {
@@ -1563,6 +1580,19 @@ bool HetuwMod::phexOnLeft()
 	}
 }
 
+// a phone shows more of the world instead of black bars, at least 1280x720 of it
+void HetuwMod::fitScreen( double heightFraction ) {
+#ifdef __ANDROID__
+	fittedViewWidth = defaultViewWidth;
+	fittedViewHeight = defaultViewHeight;
+	if (heightFraction < 9.0/16.0) fittedViewWidth = lrint(defaultViewHeight/heightFraction);
+	else fittedViewHeight = lrint(defaultViewWidth*heightFraction);
+	viewWidthToHeightFactor = fittedViewWidth/(double)fittedViewHeight;
+	viewHeightToWidthFactor = fittedViewHeight/(double)fittedViewWidth;
+	zoomCalc();
+#endif
+}
+
 void HetuwMod::zoomCalc()
 {
     zoomScale = zoomScales[zoomLevel];
@@ -1570,8 +1600,8 @@ void HetuwMod::zoomCalc()
 		zoomScale = 1.0f;
 	}
 
-	int newViewWidth = defaultViewWidth*zoomScale;
-	int newViewHeight = defaultViewHeight*zoomScale;
+	int newViewWidth = fittedViewWidth*zoomScale;
+	int newViewHeight = fittedViewHeight*zoomScale;
 	if (viewWidth != 0 && viewHeight != 0) {
 		float scaleX = newViewWidth/(float)viewWidth;
 		float scaleY = newViewHeight/(float)viewHeight;
@@ -1785,6 +1815,8 @@ void HetuwMod::livingLifeStep() {
 	colorRainbow->step();
 
 	QuickBow::step();
+
+	TouchControls::step();
 
 	GPS::step();
 
@@ -4004,6 +4036,8 @@ bool HetuwMod::livingLifeKeyDown(unsigned char inASCII) {
 		return true;
 	}
 
+	if (!commandKey && TouchControls::keyDown(inASCII)) return true;
+
 	// emotes
 	if (!commandKey && !shiftKey) {
 		int jic = (int)inASCII - 48;
@@ -4315,6 +4349,7 @@ bool HetuwMod::livingLifeKeyDown(unsigned char inASCII) {
 }
 
 bool HetuwMod::livingLifeKeyUp(unsigned char inASCII) {
+	if (TouchControls::keyUp(inASCII)) return true;
 
 	bool r = false;
 
@@ -4492,13 +4527,21 @@ bool HetuwMod::livingLifePageMouseDown( float mX, float mY ) {
 			}
 		}
 	}
+	// fingers are bigger than the entries, so near one counts too
+	float searchMargin = TouchControls::enabled ? 25*guiScale : 0;
+	int clickedSearch = -1;
+	float clickedSearchDist = 0;
 	for (int k=0; (unsigned)k < searchWordList.size(); k++) {
-		if (mX >= searchWordStartPos[k]->x && mX <= searchWordEndPos[k]->x) {
-			if (mY >= searchWordStartPos[k]->y && mY <= searchWordEndPos[k]->y) {
-				searchWordListDelete[k] = true;
-				return true;
-			}
-		}
+		if (mX < searchWordStartPos[k]->x - searchMargin || mX > searchWordEndPos[k]->x + searchMargin) continue;
+		if (mY < searchWordStartPos[k]->y - searchMargin || mY > searchWordEndPos[k]->y + searchMargin) continue;
+		float dist = fabs(mY - (searchWordStartPos[k]->y + searchWordEndPos[k]->y)/2);
+		if (clickedSearch >= 0 && dist >= clickedSearchDist) continue;
+		clickedSearch = k;
+		clickedSearchDist = dist;
+	}
+	if (clickedSearch >= 0) {
+		searchWordListDelete[clickedSearch] = true;
+		return true;
 	}
 	if (isCommandKeyDown()) {
 		int tileX = round(mX/CELL_D);
@@ -4684,6 +4727,23 @@ bool HetuwMod::findNextMove(int &x, int &y, int dir) {
 	}
 
 	return false;
+}
+
+// one tile like the WASD keys, around what is in the way, but without their memory of lining up again:
+// 0 no way, 1 step to x y, 2 opening the door at x y
+int HetuwMod::stepFrom(int &x, int &y, int dir) {
+	int keptDir = magnetMoveDir, keptWrongDir = magnetWrongMoveDir, keptCount = magnetMoveCount;
+	magnetMoveDir = -1;
+	bool found = findNextMove(x, y, dir);
+	magnetMoveDir = keptDir;
+	magnetWrongMoveDir = keptWrongDir;
+	magnetMoveCount = keptCount;
+	if (!found) return 0;
+	if (!tileHasClosedDoor(x, y)) return 1;
+	char msg[32];
+	snprintf(msg, sizeof(msg), "USE %d %d#", livingLifePage->sendX(x), livingLifePage->sendY(y));
+	livingLifePage->hetuwSetNextActionMessage(msg, x, y);
+	return 2;
 }
 
 void HetuwMod::move() {
@@ -5130,6 +5190,7 @@ void HetuwMod::onOurDeath() {
 	
 	VoiceChat::onDeath();
 	VoicePanel::close();
+	TouchControls::reset();
 	if (!bWriteLogs) return;
 
 	for(unsigned k=0; k<playersInMap.size(); k++) {
@@ -5801,6 +5862,12 @@ bool HetuwMod::searchHistoryMouseDown( float mX, float mY ) {
 	}
 
 	return false;
+}
+
+void HetuwMod::removeSearches( bool onlyLast ) {
+	for (unsigned i=0; i<searchWordListDelete.size(); i++) {
+		if (!onlyLast || i == searchWordListDelete.size()-1) searchWordListDelete[i] = true;
+	}
 }
 
 void HetuwMod::drawSearchList() {

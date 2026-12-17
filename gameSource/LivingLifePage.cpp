@@ -1,3 +1,6 @@
+#ifdef __ANDROID__
+#include "android/compat/androidApp.h"
+#endif
 #include "LivingLifePage.h"
 
 #include "objectBank.h"
@@ -65,6 +68,7 @@
 #include "hetuwmod.h"
 #include "phex.h"
 #include "voicePanel.h"
+#include "touchControls.h"
 #include "voiceChat.h"
 #include <string>
 #include "minitech.h"
@@ -7644,13 +7648,17 @@ void LivingLifePage::draw( doublePair inViewCenter,
     int gridCenterY = 
         lrintf( lastScreenViewCenter.y / CELL_D ) - mMapOffsetY + mMapD/2;
     
+    // tiles beyond the usual 16:9 view
+    int moreX = (int)ceil( ( HetuwMod::viewWidth - 1280*HetuwMod::zoomScale ) / 2 / CELL_D );
+    int moreY = (int)ceil( ( HetuwMod::viewHeight - 720*HetuwMod::zoomScale ) / 2 / CELL_D );
+
     // more on left and right of screen to avoid wide object tops popping in
-    int xStart = gridCenterX - (int)(ceil(7*HetuwMod::zoomScale)); // hetuw mod
-    int xEnd = gridCenterX + (int)(ceil(7*HetuwMod::zoomScale)); // hetuw mod
+    int xStart = gridCenterX - (int)(ceil(7*HetuwMod::zoomScale)) - moreX; // hetuw mod
+    int xEnd = gridCenterX + (int)(ceil(7*HetuwMod::zoomScale)) + moreX; // hetuw mod
 
     // more on bottom of screen so that tall objects don't pop in
-    int yStart = gridCenterY - (int)(ceil(5*HetuwMod::zoomScale) + 1); // default: 6 / hetuw mod
-    int yEnd = gridCenterY + (int)(ceil(5*HetuwMod::zoomScale) - 1); // default: 4 / hetuw mod
+    int yStart = gridCenterY - (int)(ceil(5*HetuwMod::zoomScale) + 1) - moreY; // default: 6 / hetuw mod
+    int yEnd = gridCenterY + (int)(ceil(5*HetuwMod::zoomScale) - 1) + moreY; // default: 4 / hetuw mod
 
     if( xStart < 0 ) {
         xStart = 0;
@@ -7692,11 +7700,11 @@ void LivingLifePage::draw( doublePair inViewCenter,
     // tiles drawn on top).  However, given that we're not drawing anything
     // else out there, this should be okay from a performance standpoint.
 
-    int yStartFloor = gridCenterY - (int)(ceil(4*HetuwMod::zoomScale)); // default: 4 / hetuw mod
-    int yEndFloor = gridCenterY + (int)(ceil(4*HetuwMod::zoomScale)); // default: 4 / hetuw mod
+    int yStartFloor = gridCenterY - (int)(ceil(4*HetuwMod::zoomScale)) - moreY; // default: 4 / hetuw mod
+    int yEndFloor = gridCenterY + (int)(ceil(4*HetuwMod::zoomScale)) + moreY; // default: 4 / hetuw mod
 
-    int xStartFloor = gridCenterX - (int)(ceil(6*HetuwMod::zoomScale)); // default: 6 / hetuw mod
-    int xEndFloor = gridCenterX + (int)(ceil(6*HetuwMod::zoomScale)); // default: 6 / hetuw mod
+    int xStartFloor = gridCenterX - (int)(ceil(6*HetuwMod::zoomScale)) - moreX; // default: 6 / hetuw mod
+    int xEndFloor = gridCenterX + (int)(ceil(6*HetuwMod::zoomScale)) + moreX; // default: 6 / hetuw mod
 
     
 
@@ -12295,6 +12303,7 @@ void LivingLifePage::draw( doublePair inViewCenter,
 				   &worldMouseX,
 				   &worldMouseY );
 	minitech::livingLifeDraw(worldMouseX, worldMouseY);
+    TouchControls::draw(); // on top of every panel
 
     if( vogMode ) {
         // draw again, so we can see picker
@@ -14108,6 +14117,37 @@ static char *getNextStepMessage( char inBanksReady ) {
 
 
 
+#ifdef __ANDROID__
+// a phone changes networks without closing the connection, so ask the server
+// now and then, and right after the player comes back from another app
+bool LivingLifePage::connectionIsDead() {
+    static double askedTime = 0;
+
+    if( ! serverSocketConnected || mServerSocket == -1 ||
+        mFirstServerMessagesReceived != 3 || getOurLiveObject() == NULL ) return false;
+
+    double now = game_getCurrentTime();
+    double sinceReturn = androidSecondsSinceReturn();
+    double returned = now - sinceReturn;
+    bool justBack = ! androidIsAway() && sinceReturn < 5;
+
+    if( askedTime > lastServerMessageReceiveTime ) {
+        return now - ( justBack ? fmax( askedTime, returned ) : askedTime ) > ( justBack ? 3 : 7 );
+        }
+    double quiet = now - lastServerMessageReceiveTime;
+    if( ! waitingForPong &&
+        ( quiet > 8 || ( justBack && quiet > 1 && askedTime < returned ) ) ) {
+        askedTime = now;
+        lastPingSent ++;
+        char *message = autoSprintf( "PING 0 0 %d#", lastPingSent );
+        sendToServerSocket( message );
+        delete [] message;
+        }
+    return false;
+    }
+#endif
+
+
 void LivingLifePage::step() {
 
     if( isAnySignalSet() ) {
@@ -15525,6 +15565,20 @@ void LivingLifePage::step() {
         // send KA to keep connection open
         sendToServerSocket( (char*)"KA 0 0#" );
         }
+
+#ifdef __ANDROID__
+    if( connectionIsDead() ) {
+        closeSocket( mServerSocket );
+        mServerSocket = -1;
+
+        if( mDeathReason != NULL ) {
+            delete [] mDeathReason;
+            }
+        mDeathReason = stringDuplicate( translate( "reasonDisconnected" ) );
+        handleOurDeath( true );
+        return;
+        }
+#endif
 
     if( mBanksReady ) {
 	minitech::livingLifeStep();
@@ -23998,6 +24052,7 @@ void LivingLifePage::step() {
                     }
                 else if( o->id == ourID && o->pathLength >= 2 &&
                          nextActionMessageToSend == NULL && !HetuwMod::stopAutoRoadRun &&
+                         TouchControls::allowsRoadRun() &&
                          distance( endPos, o->currentPos )
                          < o->currentSpeed ) {
 
@@ -25620,6 +25675,9 @@ void LivingLifePage::checkForPointerHit( PointerHitRecord *inRecord,
 
 
 
+// true while TouchControls is clicking, so it doesn't take its own click for a finger
+static char touchClicking = false;
+
 void LivingLifePage::pointerMove( float inX, float inY ) {
     if( ! mBanksReady ) {
         return;
@@ -25628,6 +25686,11 @@ void LivingLifePage::pointerMove( float inX, float inY ) {
     lastMouseX = inX;
     lastMouseY = inY;
 	HetuwMod::onMouseEvent(inX, inY);
+
+#ifdef __ANDROID__
+    // what is under a thumb means nothing
+    if( TouchControls::enabled && ! touchClicking ) return;
+#endif
         
     getLastMouseScreenPos( &lastScreenMouseX, &lastScreenMouseY );
 
@@ -25948,6 +26011,64 @@ void LivingLifePage::hetuwClickMove( float x, float y ) {
 	lastMouseY = tMouseY;
 }
 
+// an attack is a right click with shift held
+static char touchAttacking = false;
+
+void LivingLifePage::touchClick( float inX, float inY, bool inAttack ) {
+    touchClicking = true;
+    touchAttacking = inAttack;
+    pointerMove( inX, inY );
+    pointerDown( inX, inY );
+    pointerUp( inX, inY );
+    touchAttacking = false;
+    touchClicking = false;
+    }
+
+// highlights and names what is there
+void LivingLifePage::touchHover( float inX, float inY ) {
+    touchClicking = true;
+    pointerMove( inX, inY );
+    touchClicking = false;
+    }
+
+void LivingLifePage::touchEndHover() {
+    mCurMouseOverID = 0;
+    mCurMouseOverPerson = false;
+    mCurMouseOverCell.x = -1;
+    mCurMouseOverCell.y = -1;
+    }
+
+// on the next tile of our path, we can't stop between tiles
+void LivingLifePage::touchStop() {
+    LiveObject *o = getOurLiveObject();
+    if( o == NULL || ! o->inMotion || o->pathToDest == NULL ||
+        o->currentPathStep >= o->pathLength - 2 ) return;
+    int next = o->currentPathStep + 1;
+    GridPos p = o->pathToDest[ next ];
+    if( p.x == lrint( o->currentPos.x ) && p.y == lrint( o->currentPos.y ) ) {
+        // more than halfway counts as there already, and a click on it does nothing
+        if( next + 1 >= o->pathLength - 1 ) return;
+        p = o->pathToDest[ next + 1 ];
+        }
+    hetuwClickMove( p.x * CELL_D, p.y * CELL_D );
+    }
+
+// the tile a new walk would start from
+GridPos LivingLifePage::touchTile() {
+    LiveObject *o = getOurLiveObject();
+    GridPos p = { o->xd, o->yd };
+    if( o->inMotion ) {
+        findClosestPathSpot( o );
+        p = o->closestPathPos;
+        }
+    return p;
+    }
+
+// walking now would cancel what we're doing
+bool LivingLifePage::touchIsBusy() {
+    return nextActionMessageToSend != NULL || playerActionPending;
+    }
+
 void LivingLifePage::hetuwGetMouseXY( int &x, int &y ) {
 	x = lastMouseX;
 	y = lastMouseY;
@@ -26078,7 +26199,7 @@ void LivingLifePage::pointerDown( float inX, float inY ) {
         !isLastMouseButtonRight() &&
         minitech::livingLifePageMouseDown( inX, inY )) return;
 	
-	if (!mForceGroundClick && HetuwMod::livingLifePageMouseDown( inX, inY ))
+	if (!mForceGroundClick && !touchClicking && HetuwMod::livingLifePageMouseDown( inX, inY ))
 		return;
 
 	if (Phex::onMouseDown(inX, inY)) return;
@@ -26103,10 +26224,12 @@ void LivingLifePage::pointerDown( float inX, float inY ) {
         return;
         }
     
+    if( ! mForceGroundClick && ! isAutoClick && ! touchClicking &&
+        TouchControls::pointerDown( inX, inY ) ) return;
 
     char modClick = false;
     
-    if( ( mEKeyDown && mEKeyEnabled ) || ( isLastMouseButtonRight() && !mForceGroundClick ) ) { // hetuw mod && !mForceGroundClick
+    if( touchAttacking || ( mEKeyDown && mEKeyEnabled ) || ( isLastMouseButtonRight() && !mForceGroundClick ) ) { // hetuw mod && !mForceGroundClick
         modClick = true;
         }
     
@@ -26235,7 +26358,7 @@ void LivingLifePage::pointerDown( float inX, float inY ) {
     if( ! mouseAlreadyDown &&
         modClick && ourLiveObject->holdingID > 0 &&
         getObject( ourLiveObject->holdingID )->deadlyDistance > 0 &&
-        isShiftKeyDown() &&
+        ( isShiftKeyDown() || touchAttacking ) &&
         ! p.hitOtherPerson ) {
         
         // everything good to go for a kill-click, but they missed
@@ -26730,7 +26853,7 @@ void LivingLifePage::pointerDown( float inX, float inY ) {
         p.hitOtherPerson &&
         modClick && ourLiveObject->holdingID > 0 &&
         getObject( ourLiveObject->holdingID )->deadlyDistance > 0 &&
-        isShiftKeyDown() ) {
+        ( isShiftKeyDown() || touchAttacking ) ) {
         
         // special case
 
@@ -27771,6 +27894,7 @@ void LivingLifePage::pointerDrag( float inX, float inY ) {
     lastMouseX = inX;
     lastMouseY = inY;
 	HetuwMod::onMouseEvent(inX, inY);
+    TouchControls::pointerDrag( inX, inY );
     getLastMouseScreenPos( &lastScreenMouseX, &lastScreenMouseY );
     
     if( showBugMessage ) {
@@ -27783,6 +27907,9 @@ void LivingLifePage::pointerUp( float inX, float inY ) {
     if( ! mBanksReady || serverDataReloading ) {
         return;
         }
+
+    if( ! mForceGroundClick && ! touchClicking &&
+        TouchControls::pointerUp( inX, inY ) ) return;
 
     if( isLastMouseButtonMiddle() && ! mForceGroundClick && ! isAutoClick &&
         minitech::minitechEnabled ) return;

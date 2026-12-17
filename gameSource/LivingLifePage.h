@@ -643,6 +643,15 @@ class LivingLifePage : public GamePage, public ActionListener {
 		void hetuwAddLocationSpeech( int tileX, int tileY,
 									 const char *inSpeech );
 		void hetuwClickMove( float x, float y );
+		// YummyLife: what TouchControls needs to play with gestures
+		void touchClick( float inX, float inY, bool inAttack=false );
+		void touchHover( float inX, float inY );
+		void touchEndHover();
+		void touchStop();
+		GridPos touchTile();
+		bool isStarving() { return mHungerSlipVisible == 2; }
+		bool connectionIsDead();
+		bool touchIsBusy();
 		double hetuwGetAge( LiveObject *inObj );
 		void hetuwGetStringAge( char* str, LiveObject *inObj );
 		int hetuwGetTextLengthLimit();

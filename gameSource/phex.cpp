@@ -1,3 +1,6 @@
+#ifdef __ANDROID__
+#include "android/compat/androidApp.h"
+#endif
 #include "phex.h"
 
 #include <string>
@@ -470,41 +473,39 @@ void Phex::setButtonStyle(Button *but) {
 	but->setBorderSize(butBorderSize);
 }
 
+// the two on the main screen, square on any shape of screen
+void Phex::placeButtons() {
+	double pixelX = 1.0 / HetuwMod::fittedViewWidth;
+	double pixelY = 1.0 / HetuwMod::fittedViewHeight;
+	Button *but[2] = { &butPhex, &butVoice };
+	bool wraps = mainFont->hetuwMaxXActive;
+	mainFont->hetuwMaxXActive = false; // it would measure the label as two lines
+	for (int i = 0; i < 2; i++) {
+		double fromEdge = 12.8 + i * 51.2;
+		double x = HetuwMod::phexOnLeft() ? fromEdge * pixelX : 1.0 - (fromEdge + 38.4) * pixelX;
+		but[i]->setPosition(x, 12.8 * pixelY);
+		but[i]->setWidth(38.4 * pixelX);
+		but[i]->setHeight(38.4 * pixelY);
+		but[i]->setDrawData();
+	}
+	mainFont->hetuwMaxXActive = wraps;
+}
+
 void Phex::initButtons() {
 	double recBckgrWidth = HetuwMod::getRecWidth(recBckgr);
 	double butWidth = recBckgrWidth/2.0 + butBorderSize/2.0;
 
 	butPhex.init("PH", &onClickPhex);
 	setButtonStyle(&butPhex);
-	double butPhexWidth = 0.03;
-	double butPhexHeight = butPhexWidth * HetuwMod::viewWidthToHeightFactor;
-	double butPhexPaddingX = 0.01;
-	double butPhexPaddingY = butPhexPaddingX * HetuwMod::viewWidthToHeightFactor;
-	if (HetuwMod::phexOnLeft()) {
-		butPhex.setPosition(butPhexPaddingX, butPhexPaddingY);
-	} else {
-		butPhex.setPosition(1.0-butPhexWidth-butPhexPaddingX, butPhexPaddingY);
-	}
-	butPhex.setWidth(butPhexWidth);
-	butPhex.setHeight(butPhexHeight);
 	setArray(butPhex.colorBckgr, colorButPhexOffline, 4);
 	butPhex.text.scale = 1.2;
-	butPhex.setDrawData();
 	butPhex.visible = false;
 	buttons.push_back(&butPhex);
 
 	butVoice.init("VC", &onClickVoice);
 	setButtonStyle(&butVoice);
-	double butVoiceStep = butPhexWidth + butPhexPaddingX;
-	if (HetuwMod::phexOnLeft()) {
-		butVoice.setPosition(butPhexPaddingX + butVoiceStep, butPhexPaddingY);
-	} else {
-		butVoice.setPosition(1.0-butPhexWidth-butPhexPaddingX-butVoiceStep, butPhexPaddingY);
-	}
-	butVoice.setWidth(butPhexWidth);
-	butVoice.setHeight(butPhexHeight);
 	butVoice.text.scale = 1.2;
-	butVoice.setDrawData();
+	placeButtons();
 	butVoice.visible = false;
 	buttons.push_back(&butVoice);
 
@@ -1708,6 +1709,7 @@ time_t Phex::strToTimeT(std::string str) {
 void Phex::onZoom() {
 	setMainFontScale();
 	mainChatWindow.onZoom();
+	if (!buttons.empty()) placeButtons();
 }
 
 static bool isWordSeperator(char c) {
@@ -2392,10 +2394,16 @@ void Phex::onPhexKeyPressed2() {
 }
 
 bool Phex::onUpdateFocus(bool focus) {
+#ifdef __ANDROID__
+	if (focus) androidShowKeyboard(true); // even if it has focus, the player may have closed it
+#endif
 	if (hasFocus == focus) return false;
 	hasFocus = focus;
 	bDrawRecInput = hasFocus;
 	inputText.bDrawCursor = hasFocus;
+#ifdef __ANDROID__
+	if (!focus) androidShowKeyboard(false);
+#endif
 	if (!hasFocus) {
 		mainChatWindow.scrollToBottom();
 	}
@@ -2473,8 +2481,12 @@ bool Phex::onKeyDown(unsigned char inASCII) {
 	}
 
 	// 8 = backspace -> disable keyHandler except for backspace because of unknown bug
+#ifdef __ANDROID__
+	onKey(inASCII); // the on-screen keyboard repeats by itself
+#else
 	if (inASCII != 8) onKey(inASCII);
 	else keyHandler.onKeyDown(inASCII);
+#endif
 
 	if (!hasFocus) return false;
 	return true;

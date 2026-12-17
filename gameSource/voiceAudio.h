@@ -19,6 +19,8 @@ namespace VoiceAudio {
     void close();
     bool isOpen();
     bool hasMicrophone();
+    // opens the microphone once Android allows it, call it often
+    void retryMicrophone();
 
     // names of the microphones plugged in
     std::vector<std::string> microphones();

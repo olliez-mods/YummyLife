@@ -539,6 +539,7 @@ private:
 
 	static void fontSetMaxX();
 	static void initButtons();
+	static void placeButtons();
 
 	static bool sendBiomeDataActive;
 	static constexpr int biomeChunkSize = 12;

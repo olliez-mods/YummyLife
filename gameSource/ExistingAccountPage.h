@@ -97,6 +97,7 @@ class ExistingAccountPage : public GamePage, public ActionListener {
         TextButton mPrevImageButton;
 
         TextButton mUpdateYummyLifeButton;
+        TextButton *mChangeGameButton; // Android: back to the game picker
 
         // Account management buttons
         TextButton mAcntPrevButton;

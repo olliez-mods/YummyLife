@@ -13,8 +13,13 @@
 #include <mutex>
 #include <string>
 
+#include "minorGems/game/game.h"
 #include "minorGems/util/SettingsManager.h"
 #include "minorGems/util/log/AppLog.h"
+
+#ifdef __ANDROID__
+#include "android/compat/androidApp.h"
+#endif
 
 namespace VoiceAudio {
 
@@ -543,6 +548,13 @@ static bool listMicrophones( ma_device_info *&outDevices, ma_uint32 &outCount ) 
 // the chosen microphone, or the system default if it is missing or fails
 static bool openMicrophone() {
     micLevel = 0;
+#ifdef __ANDROID__
+    // without the permission Android records silence
+    if( !androidMicAllowed() ) {
+        androidAskMic();
+        return false;
+        }
+#endif
     if( !wantedMic.empty() ) {
         ma_device_info *devices;
         ma_uint32 count;
@@ -749,6 +761,22 @@ bool isOpen() {
 
 bool hasMicrophone() {
     return voiceOpen && captureOpen;
+    }
+
+
+void retryMicrophone() {
+#ifdef __ANDROID__
+    static double lastTry = 0;
+    double now = game_getCurrentTime();
+    if( !voiceOpen || captureOpen || now - lastTry < 1 ) {
+        return;
+        }
+    lastTry = now;
+    if( androidMicAllowed() ) {
+        resetCapture();
+        captureOpen = openMicrophone();
+        }
+#endif
     }
 
 

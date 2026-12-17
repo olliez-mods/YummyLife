@@ -38,6 +38,9 @@ char tholCompat = false;
 
 
 
+#ifdef __ANDROID__
+#include "android/compat/androidApp.h"
+#endif
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -116,6 +119,9 @@ CustomRandomSource randSource( 34957197 );
 #include "SettingsPage.h"
 #include "YumSettingsPage.h"
 #include "YumUpdatePage.h"
+#ifdef __ANDROID__
+#include "GamePickerPage.h"
+#endif
 #include "ReviewPage.h"
 #include "TwinPage.h"
 #include "PollPage.h"
@@ -191,6 +197,9 @@ RebirthChoicePage *rebirthChoicePage;
 SettingsPage *settingsPage;
 YumSettingsPage *yumSettingsPage;
 YumUpdatePage *yumUpdatePage;
+#ifdef __ANDROID__
+static GamePickerPage *gamePickerPage = NULL;
+#endif
 ReviewPage *reviewPage;
 TwinPage *twinPage;
 PollPage *pollPage;
@@ -538,6 +547,7 @@ void onScreenSizeChanged( int inWidth, int inHeight ) {
 	screenW = inWidth;
 	screenH = inHeight;
 	viewHeightFraction = inHeight / (double)inWidth;
+	HetuwMod::fitScreen( viewHeightFraction );
 	hetuwSetViewSize();
 }
 
@@ -575,6 +585,7 @@ void initDrawString( int inWidth, int inHeight ) {
     setViewCenterPosition( lastScreenViewCenter.x, lastScreenViewCenter.y );
 
     viewHeightFraction = inHeight / (double)inWidth;
+    HetuwMod::fitScreen( viewHeightFraction );
     
     if( viewHeightFraction < 9.0 / 16.0 ) {
         // weird, wider than 16:9 aspect ratio
@@ -968,6 +979,14 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
     enableObjectSearch( true );
 
 
+#ifdef __ANDROID__
+    if( androidPickingGame() ) {
+        // nothing to load until a game is picked, and then the app starts again
+        gamePickerPage = new GamePickerPage();
+        currentGamePage = gamePickerPage;
+        }
+    else
+#endif
     if( isAHAP && 
         ! SettingsManager::getIntSetting( "ahapSkipDataUpdate", 0 ) ) {
         
@@ -1120,6 +1139,46 @@ void freeFrameDrawer() {
 static void drawFrameNoUpdate( char inUpdate );
 
 
+
+
+#ifdef __ANDROID__
+// there are no keys to press here, so the pause screen has buttons
+static const double PAUSE_BUTTON_W = 130;
+static const double PAUSE_BUTTON_H = 40;
+
+static doublePair pauseButtonPos( bool inQuit ) {
+    doublePair p = lastScreenViewCenter;
+    p.x += inQuit ? 150 : -150;
+    p.y -= 290;
+    return p;
+    }
+
+
+static bool isOnPauseButton( bool inQuit, float inX, float inY ) {
+    doublePair p = pauseButtonPos( inQuit );
+    return fabs( inX - p.x ) <= PAUSE_BUTTON_W && fabs( inY - p.y ) <= PAUSE_BUTTON_H;
+    }
+
+
+static void pausedPointerUp( float inX, float inY ) {
+    if( isOnPauseButton( true, inX, inY ) && ! isQuittingBlocked() ) quitGame();
+    else if( isOnPauseButton( false, inX, inY ) ) androidPressKey( 27 );
+    }
+
+
+static void drawPauseButtons() {
+    for( int quit = 0; quit < 2; quit++ ) {
+        if( quit && isQuittingBlocked() ) continue;
+        doublePair p = pauseButtonPos( quit );
+        setDrawColor( 1, 1, 1, pauseScreenFade );
+        drawRect( p, PAUSE_BUTTON_W, PAUSE_BUTTON_H );
+        setDrawColor( 0, 0, 0, pauseScreenFade );
+        drawRect( p, PAUSE_BUTTON_W - 3, PAUSE_BUTTON_H - 3 );
+        setDrawColor( 1, 1, 1, pauseScreenFade );
+        mainFont->drawString( quit ? "QUIT" : "RESUME", p, alignCenter );
+        }
+    }
+#endif
 
 
 static void drawPauseScreen() {
@@ -1435,6 +1494,9 @@ static void drawPauseScreen() {
         if (quitMessage[i] == '%') {
             quitMessage[i] = HetuwMod::charKey_ConfirmExit;
         }
+#ifdef __ANDROID__
+    drawPauseButtons();
+#endif
     }
 
     mainFont->drawString( quitMessage.c_str(), 
@@ -1627,6 +1689,50 @@ void showDiedPage() {
     currentGamePage->base_makeActive( true );
     }
 
+
+
+#ifdef __ANDROID__
+static void stepStayAlive() {
+    static bool alive = false;
+    static bool warned = false;
+
+    bool wasAlive = alive;
+    if( currentGamePage == livingLifePage ) alive = true;
+    else if( currentGamePage != yumSettingsPage ) alive = false;
+
+    if( alive != wasAlive ) androidStayAlive( alive );
+    if( wasAlive && ! alive && androidIsAway() ) {
+        androidAlert( currentGamePage == existingAccountPage ? "Lost the connection"
+                                                             : "Your life ended" );
+        }
+
+    bool starving = currentGamePage == livingLifePage && livingLifePage->isStarving();
+    if( starving && ! warned && androidIsAway() ) {
+        androidAlert( "You're starving!" );
+        warned = true;
+        }
+    if( ! starving || ! androidIsAway() ) warned = false;
+
+    static double lastStatus = 0;
+    static char lastText[200] = "";
+    LiveObject *us = alive ? livingLifePage->getOurLiveObject() : NULL;
+    if( us != NULL && game_getCurrentTime() - lastStatus > 1 ) {
+        lastStatus = game_getCurrentTime();
+        char text[200];
+        int bonus = livingLifePage->hetuwGetYumBonus();
+        char bonusText[20] = "";
+        if( bonus > 0 ) snprintf( bonusText, sizeof( bonusText ), " +%d", bonus );
+        snprintf( text, sizeof( text ), "You're alive, age %d\nFood %d/%d%s",
+                  (int)livingLifePage->hetuwGetAge( us ),
+                  us->foodStore, us->foodCapacity, bonusText );
+        if( strcmp( text, lastText ) != 0 ) {
+            strcpy( lastText, text );
+            androidAliveStatus( text );
+            }
+        }
+    if( ! alive ) lastText[0] = '\0';
+    }
+#endif
 
 
 void showReconnectPage() {
@@ -2049,6 +2155,9 @@ static void stepLoading() {
 
 
 void drawFrame( char inUpdate ) {    
+#ifdef __ANDROID__
+    stepStayAlive();
+#endif
 
 	HetuwMod::gameStep();
     YummyLife::gameStep();
@@ -3304,6 +3413,9 @@ void pointerDrag( float inX, float inY ) {
 
 void pointerUp( float inX, float inY ) {
     if( isPaused() ) {
+#ifdef __ANDROID__
+        pausedPointerUp( inX, inY );
+#endif
         return;
         }
     if( currentGamePage != NULL ) {
