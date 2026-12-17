@@ -67,3 +67,7 @@ ai-docs/
 
 # macOS:
 .DS_Store
+
+# Android release signing
+android/keystore.properties
+*.jks

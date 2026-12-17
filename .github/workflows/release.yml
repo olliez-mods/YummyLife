@@ -253,8 +253,70 @@ jobs:
             ./relbuild/release/*.zip
           if-no-files-found: error
 
+  # One APK for every game: the phone downloads the OHOL, AHAP or 2HOL data itself
+  build-android:
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    runs-on: ubuntu-latest
+    env:
+      PREVIEW_BUILD: ${{ inputs.test_release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      # SDL3, Gradle and OpenSSL built for Android, which build.sh otherwise fetches
+      # and compiles every time. Its versions are in build.sh, so any change to it
+      # starts a new cache
+      - name: Cache Android dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/yl-android/libs
+            ~/yl-android/openssl
+            ~/yl-android/gradle-*
+          key: android-deps-${{ hashFiles('android/build.sh') }}
+
+      - name: Libraries
+        run: cd yummyLifeBuildScripts && ./setup-libs.sh
+
+      - name: Apply Dev Patch (if exist)
+        if: ${{ inputs.dev_patch_url != '' }}
+        run: |
+          wget -O dev_patch.patch "${{ inputs.dev_patch_url }}"
+          git apply --ignore-whitespace dev_patch.patch
+
+      # The password isn't a secret, the key file is
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          set -e
+          [ -n "$KEYSTORE_B64" ] || { echo "The ANDROID_KEYSTORE_B64 secret is missing" >&2; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          printf 'storeFile=%s\nstorePassword=yummylife\nkeyAlias=yummylife\nkeyPassword=yummylife\n' \
+            "$RUNNER_TEMP/release.jks" > android/keystore.properties
+
+      - name: Build
+        run: |
+          set -e
+          ./android/bundleData.sh
+          ./android/build.sh rel
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          compression-level: 0
+          path: ./relbuild/YummyLife_android.apk
+          if-no-files-found: error
+
   release:
-    needs: [check, build-linux, build-macos]
+    needs: [check, build-linux, build-macos, build-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

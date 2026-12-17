@@ -103,6 +103,23 @@ row "Windows" "YummyLife_windows.exe" "run it in place"
 row "Linux"   "YummyLife_linux"       "\`chmod +x\` then run"
 row "macOS"   "YummyLife_mac.zip"     "unzip to get \`YummyLife.app\` — see note below"
 
+# Only when the APK was built
+if [ -n "$(find "$ART_DIR" -type f -name YummyLife_android.apk -print | head -1)" ]; then
+  cat <<'EOT'
+
+---
+
+### Android — experimental
+
+Install the APK on your phone, allowing installs from your browser or files app when
+it asks. The app downloads the OHOL, AHAP or 2HOL data itself when you pick a game.
+
+| Platform | Download | Size | Notes |
+|---|---|---|---|
+EOT
+  row "Android" "YummyLife_android.apk" "installs over an older version, settings stay"
+fi
+
 cat <<'EOT'
 
 ---
