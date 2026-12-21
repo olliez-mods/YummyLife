@@ -11,20 +11,29 @@ set -e
 #                       (PREVIEW_BUILD=true for a preview)
 #   ./build.sh xcode    makes the Xcode project and opens it, to pick a team and
 #                       run it on a plugged in iPhone
+#   ./build.sh sim      builds for the Simulator, then installs and starts it
 #
-#   YL_IOS_DIR   dependencies and build output        default: ~/yl-ios
+#   YL_IOS_DIR   dependencies and build output        default: ~/yl-ios,
+#                                                     ~/yl-ios-sim for sim
+#   YL_IOS_SIM   the Simulator to use, e.g. "iPhone 17"  default: the one
+#                running, else the first iPhone
 
 xcode=false
 release=false
+sdk=iphoneos
 case "${1:-}" in
   "") ;;
   rel|release) release=true ;;
   xcode) xcode=true ;;
-  *) echo "usage: ./build.sh [rel|xcode]" >&2; exit 1 ;;
+  sim) sdk=iphonesimulator ;;
+  *) echo "usage: ./build.sh [rel|xcode|sim]" >&2; exit 1 ;;
 esac
 [ "$(uname -s)" = Darwin ] || { echo "iOS apps only build on a Mac" >&2; exit 1; }
 
-export YL_IOS_DIR="${YL_IOS_DIR:-$HOME/yl-ios}"
+# the Simulator needs its own builds of everything
+default_dir="$HOME/yl-ios"
+[ $sdk = iphonesimulator ] && default_dir="$HOME/yl-ios-sim"
+export YL_IOS_DIR="${YL_IOS_DIR:-$default_dir}"
 
 here="$(cd "$(dirname "$0")" && pwd)"
 sdl=3.4.22
@@ -48,7 +57,7 @@ if [ ! -f "../sdl3/lib/libSDL3.a" ]; then
   rm -rf sdl; mkdir sdl
   tar xzf sdl.tar.gz -C sdl --strip-components=1
   (
-    cmake -S sdl -B sdl/build -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    cmake -S sdl -B sdl/build -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$sdk -DCMAKE_OSX_ARCHITECTURES=arm64 \
       -DCMAKE_OSX_DEPLOYMENT_TARGET=$ios_min -DCMAKE_BUILD_TYPE=Release \
       -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF \
       -DCMAKE_INSTALL_PREFIX="$YL_IOS_DIR/sdl3"
@@ -65,7 +74,12 @@ if [ ! -f "../openssl/lib/libssl.a" ]; then
   tar xzf openssl.tar.gz -C openssl --strip-components=1
   (
     cd openssl
-    ./Configure ios64-xcrun -mios-version-min=$ios_min no-shared no-tests \
+    if [ $sdk = iphonesimulator ]; then
+      target="iossimulator-xcrun -mios-simulator-version-min=$ios_min"
+    else
+      target="ios64-xcrun -mios-version-min=$ios_min"
+    fi
+    ./Configure $target no-shared no-tests \
       --prefix="$YL_IOS_DIR/openssl" --libdir=lib
     make -j"$cpus" build_libs
     make install_dev
@@ -83,7 +97,7 @@ echo ----- app -----
 preview=OFF
 [ "${PREVIEW_BUILD:-}" = true ] && preview=ON
 cmake -S "$here/.." -B "$YL_IOS_DIR/build" -G Xcode \
-  -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$ios_min \
+  -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$sdk -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$ios_min \
   -DYL_IOS_DIR="$YL_IOS_DIR" -DSDL3_DIR="$YL_IOS_DIR/sdl3/lib/cmake/SDL3" \
   -DPREVIEW_BUILD=$preview
 
@@ -94,9 +108,19 @@ fi
 
 # Debug, like Android: the game needs -O0 and keeps its asserts
 cmake --build "$YL_IOS_DIR/build" --config Debug --target YummyLife_ios -- \
-  -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+  -sdk $sdk CODE_SIGNING_ALLOWED=NO
 
-app="$YL_IOS_DIR/build/Debug-iphoneos/YummyLife.app"
+app="$YL_IOS_DIR/build/Debug-$sdk/YummyLife.app"
+
+if [ $sdk = iphonesimulator ]; then
+  sim="${YL_IOS_SIM:-$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -1)}"
+  sim="${sim:-$(xcrun simctl list devices available | grep iPhone | grep -oE '[0-9A-F-]{36}' | head -1)}"
+  xcrun simctl boot "$sim" 2>/dev/null || true
+  open -b com.apple.dt.Devices 2>/dev/null || open -b com.apple.iphonesimulator
+  xcrun simctl install "$sim" "$app"
+  xcrun simctl launch "$sim" com.yummylife.client
+  exit 0
+fi
 if $release; then
   out=relbuild/YummyLife_ios.ipa
 else
