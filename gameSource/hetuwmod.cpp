@@ -1586,7 +1586,7 @@ bool HetuwMod::phexOnLeft()
 
 // a phone shows more of the world instead of black bars, at least 1280x720 of it
 void HetuwMod::fitScreen( double heightFraction ) {
-#ifdef __ANDROID__
+#ifdef MOBILE
 	fittedViewWidth = defaultViewWidth;
 	fittedViewHeight = defaultViewHeight;
 	if (heightFraction < 9.0/16.0) fittedViewWidth = lrint(defaultViewHeight/heightFraction);

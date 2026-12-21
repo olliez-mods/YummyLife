@@ -1,4 +1,4 @@
-#ifdef __ANDROID__
+#ifdef MOBILE
 #include "android/compat/androidApp.h"
 #endif
 #include "LivingLifePage.h"
@@ -14117,7 +14117,7 @@ static char *getNextStepMessage( char inBanksReady ) {
 
 
 
-#ifdef __ANDROID__
+#ifdef MOBILE
 // a phone changes networks without closing the connection, so ask the server
 // now and then, and right after the player comes back from another app
 bool LivingLifePage::connectionIsDead() {
@@ -15566,7 +15566,7 @@ void LivingLifePage::step() {
         sendToServerSocket( (char*)"KA 0 0#" );
         }
 
-#ifdef __ANDROID__
+#ifdef MOBILE
     if( connectionIsDead() ) {
         closeSocket( mServerSocket );
         mServerSocket = -1;
@@ -25687,7 +25687,7 @@ void LivingLifePage::pointerMove( float inX, float inY ) {
     lastMouseY = inY;
 	HetuwMod::onMouseEvent(inX, inY);
 
-#ifdef __ANDROID__
+#ifdef MOBILE
     // what is under a thumb means nothing
     if( TouchControls::enabled && ! touchClicking ) return;
 #endif

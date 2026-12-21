@@ -1,10 +1,17 @@
 #include "sdl12.h"
 #include "androidApp.h"
 
+#include <SDL3/SDL.h>
+#ifdef __ANDROID__
 #include <EGL/egl.h>
 #include <GLES/gl.h>
 #include <jni.h>
-#include <SDL3/SDL.h>
+#else
+#include "ios/iosApp.h"
+#include <OpenGLES/ES1/gl.h>
+// SDL starts iOS apps, and then calls the game's main, which SDL/SDL_main.h renamed
+#include <SDL3/SDL_main.h>
+#endif
 
 #include <algorithm>
 #include <deque>
@@ -25,7 +32,9 @@ static std::deque<SDL12_Event> pressedKeys;
 
 static bool away = false;
 static Uint64 returnTime = 0;
+#ifdef __ANDROID__
 static EGLSurface hiddenSurface = EGL_NO_SURFACE;
+#endif
 
 
 static bool watchAway( void *, SDL_Event *inEvent ) {
@@ -37,16 +46,19 @@ static bool watchAway( void *, SDL_Event *inEvent ) {
         SDL_Log( "Player is back" );
         away = false;
         returnTime = SDL_GetTicks();
+#ifdef __ANDROID__
         // SDL is drawing to the window again
         if( hiddenSurface != EGL_NO_SURFACE ) {
             eglDestroySurface( eglGetDisplay( EGL_DEFAULT_DISPLAY ), hiddenSurface );
             hiddenSurface = EGL_NO_SURFACE;
         }
+#endif
     }
     return true;
 }
 
 
+#ifdef __ANDROID__
 // textures loaded while away need something to be drawn to
 static void drawHidden() {
     if( ! away || hiddenSurface != EGL_NO_SURFACE || glContext == NULL ) return;
@@ -64,6 +76,15 @@ static void drawHidden() {
         SDL_Log( "Can't draw while away: 0x%x", eglGetError() );
     }
 }
+#else
+// iOS kills an app that draws in the background, and soon freezes it anyway
+static void drawHidden() {
+    while( away ) {
+        SDL_PumpEvents();
+        SDL_Delay( 50 );
+    }
+}
+#endif
 
 
 int SDL12_Init( Uint32 inFlags ) {
@@ -460,7 +481,9 @@ void SDL12_UnlockAudio() {
 }
 
 
+#ifdef __ANDROID__
 static void callActivity( const char *inMethod, const char *inSignature, jvalue inArgument );
+#endif
 
 // each game has a folder there, and base has only our own files, for picking
 static std::string storage;
@@ -485,12 +508,19 @@ static std::string readLine( const std::string &inPath ) {
 
 
 bool androidEnterGameFolder() {
+#ifdef __ANDROID__
     const char *folder = SDL_GetAndroidExternalStoragePath();
+#else
+    const char *folder = SDL_GetUserFolder( SDL_FOLDER_DOCUMENTS );
+#endif
     if( folder == NULL ) {
         SDL_Log( "No storage folder: %s", SDL_GetError() );
         return false;
     }
     storage = folder;
+#ifndef __ANDROID__
+    if( ! iosPrepareFolders( storage.c_str() ) ) return false;
+#endif
     std::string game = readLine( storage + "/game.txt" );
     picking = ! androidGameIsReady( game.c_str() ) || exists( storage + "/pick.flag" );
     std::string path = storage + "/" + ( picking ? "base" : game );
@@ -519,9 +549,13 @@ std::string androidCurrentGame() {
 
 
 static void callRestart() {
+#ifdef __ANDROID__
     jvalue none;
     none.j = 0;
     callActivity( "restart", "()V", none );
+#else
+    iosRestart();
+#endif
 }
 
 
@@ -615,6 +649,9 @@ double androidSecondsSinceReturn() {
     return ( SDL_GetTicks() - returnTime ) / 1000.0;
 }
 
+
+// the rest is in ios/iosApp.mm for iOS
+#ifdef __ANDROID__
 
 static void callActivity( const char *inMethod, const char *inSignature, jvalue inArgument ) {
     JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
@@ -728,3 +765,5 @@ void androidDownloadCancel() {
     none.j = 0;
     callActivity( "downloadCancel", "()V", none );
 }
+
+#endif

@@ -30,6 +30,11 @@ if(APPLE)
     target_compile_definitions(yum_miniaudio PUBLIC MA_NO_RUNTIME_LINKING)
     target_link_libraries(yum_miniaudio "-framework CoreFoundation" "-framework CoreAudio"
         "-framework AudioToolbox")
+    if(IOS)
+        # on iOS miniaudio uses AVAudioSession, so it is built as Objective-C
+        set_source_files_properties(gameSource/miniaudioImpl.c PROPERTIES COMPILE_FLAGS "-x objective-c")
+        target_link_libraries(yum_miniaudio "-framework AVFoundation")
+    endif()
 elseif(NOT WIN32)
     find_package(Threads REQUIRED)
     target_link_libraries(yum_miniaudio Threads::Threads ${CMAKE_DL_LIBS} m)

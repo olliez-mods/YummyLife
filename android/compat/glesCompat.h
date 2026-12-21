@@ -3,7 +3,12 @@
 
 // Desktop GL names on top of GLES 1.1, and the few GLU functions the engine calls
 
+#ifdef __APPLE__
+#include <OpenGLES/ES1/gl.h>
+#include <OpenGLES/ES1/glext.h>
+#else
 #include <GLES/gl.h>
+#endif
 #include <math.h>
 
 #define GLdouble GLfloat

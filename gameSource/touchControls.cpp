@@ -25,7 +25,7 @@
 #include "minorGems/game/gameGraphics.h"
 #include "minorGems/game/drawUtils.h"
 
-#ifdef __ANDROID__
+#ifdef MOBILE
 #include "android/compat/androidApp.h"
 #endif
 
@@ -33,7 +33,7 @@ extern doublePair lastScreenViewCenter;
 
 namespace TouchControls {
 
-#ifdef __ANDROID__
+#ifdef MOBILE
 bool enabled = true;
 #else
 bool enabled = false;
@@ -187,7 +187,7 @@ static void toggleKey( unsigned char inKey, bool inHoldDown, bool inIsOn ) {
 
 static void typeAfter( unsigned char inKey ) {
     pressKey( inKey );
-#ifdef __ANDROID__
+#ifdef MOBILE
     androidShowKeyboard( true );
     keyboardShown = true;
 #endif
@@ -195,7 +195,7 @@ static void typeAfter( unsigned char inKey ) {
 
 
 static void toggleKeyboard() {
-#ifdef __ANDROID__
+#ifdef MOBILE
     androidShowKeyboard( ! androidKeyboardIsShown(), true );
     keyboardShown = false;
 #endif
@@ -203,7 +203,7 @@ static void toggleKeyboard() {
 
 
 static void pressEscape() {
-#ifdef __ANDROID__
+#ifdef MOBILE
     androidPressKey( 27 );
 #else
     pressKey( 27 );
@@ -284,7 +284,7 @@ static void changeGame() {
         noticeTime = now;
         return;
     }
-#ifdef __ANDROID__
+#ifdef MOBILE
     androidChangeGame();
 #endif
 }
@@ -726,7 +726,7 @@ static void fingerUp( int inFinger, doublePair inPos, double inTime ) {
 
 
 static void readFingers() {
-#ifdef __ANDROID__
+#ifdef MOBILE
     AndroidTouch t;
     while( androidNextTouch( &t ) ) {
         float x, y;
@@ -757,7 +757,7 @@ bool pointerDown( float inX, float inY ) {
         isLastMouseButtonRight() || isLastMouseButtonMiddle() ) return false;
 
     mouseIsOurs = true;
-#ifdef __ANDROID__
+#ifdef MOBILE
     freePresses.insert( androidMousePress() );
 #else
     fingerDown( MOUSE_FINGER, toScreen( inX, inY ), game_getCurrentTime() );
@@ -825,7 +825,7 @@ void step() {
     }
     wasEnabled = true;
 
-#ifdef __ANDROID__
+#ifdef MOBILE
     if( androidIsAway() ) {
         // those fingers are in another app now
         const Finger *f = recognizer.get( LEFT );
@@ -859,7 +859,7 @@ void step() {
 
     if( armed != NOTHING && now - armedTime > ARMED_SECONDS ) armed = NOTHING;
 
-#ifdef __ANDROID__
+#ifdef MOBILE
     if( keyboardShown && ! HetuwMod::isWaitingForTyping() ) {
         androidShowKeyboard( false );
         keyboardShown = false;
@@ -1009,7 +1009,7 @@ void draw() {
 
     if( menuShown ) drawMenu();
 
-#ifdef __ANDROID__
+#ifdef MOBILE
     // the keyboard covers the real one
     std::string typed = Phex::hasFocus ? "PHEX: " + Phex::inputText.str : HetuwMod::getTypedString();
     if( HetuwMod::livingLifePage->hetuwSayFieldIsFocused() ) {
@@ -1043,7 +1043,7 @@ void draw() {
 
 
 void reset() {
-#ifdef __ANDROID__
+#ifdef MOBILE
     AndroidTouch t;
     while( androidNextTouch( &t ) ) {}
 #endif

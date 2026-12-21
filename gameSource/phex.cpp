@@ -1,4 +1,4 @@
-#ifdef __ANDROID__
+#ifdef MOBILE
 #include "android/compat/androidApp.h"
 #endif
 #include "phex.h"
@@ -2394,14 +2394,14 @@ void Phex::onPhexKeyPressed2() {
 }
 
 bool Phex::onUpdateFocus(bool focus) {
-#ifdef __ANDROID__
+#ifdef MOBILE
 	if (focus) androidShowKeyboard(true); // even if it has focus, the player may have closed it
 #endif
 	if (hasFocus == focus) return false;
 	hasFocus = focus;
 	bDrawRecInput = hasFocus;
 	inputText.bDrawCursor = hasFocus;
-#ifdef __ANDROID__
+#ifdef MOBILE
 	if (!focus) androidShowKeyboard(false);
 #endif
 	if (!hasFocus) {
@@ -2481,7 +2481,7 @@ bool Phex::onKeyDown(unsigned char inASCII) {
 	}
 
 	// 8 = backspace -> disable keyHandler except for backspace because of unknown bug
-#ifdef __ANDROID__
+#ifdef MOBILE
 	onKey(inASCII); // the on-screen keyboard repeats by itself
 #else
 	if (inASCII != 8) onKey(inASCII);

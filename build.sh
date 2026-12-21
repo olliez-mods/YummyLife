@@ -6,8 +6,8 @@ set -e
 #   ./build.sh [mode] [os]... [target]... ["run"]
 #
 #   mode      dev (the default) or rel/release
-#   OS        mac/macos, linux, windows, android - defaults to what this host
-#             builds, never android
+#   OS        mac/macos, linux, windows, android, ios - defaults to what this
+#             host builds, never android or ios
 #   target    game (the default), editor, server
 #   run       optional, launches everything this run built
 #
@@ -22,7 +22,8 @@ set -e
 # Windows one by cross-compiling with mingw, since Windows is never the host.
 #
 # Android has its own toolchain, so 'android' hands off to android/build.sh,
-# after any other OS. It only builds the game.
+# after any other OS. It only builds the game. So does 'ios', with ios/build.sh,
+# on a Mac.
 #
 # Note for Docker: You may need to have this run twice, first time it runs it might
 # fail because of missing CMakeCache.txt, but it will generate it for the second run.
@@ -30,11 +31,11 @@ set -e
 host_os=$(uname -s)
 
 usage() {
-  echo "usage: ./build.sh [dev|rel] [mac|linux|windows|android ...] [game|editor|server ...] [run]" >&2
+  echo "usage: ./build.sh [dev|rel] [mac|linux|windows|android|ios ...] [game|editor|server ...] [run]" >&2
   echo >&2
   echo "  mode    dev, rel (or release)          default: dev" >&2
   echo "  OS      mac (or macos), linux, windows default: what this host builds" >&2
-  echo "          android                        never by default" >&2
+  echo "          android, ios                   never by default" >&2
   echo "  target  game, editor, server           default: game" >&2
   echo "  run     launch everything just built   optional" >&2
   echo >&2
@@ -42,6 +43,7 @@ usage() {
   echo "        ./build.sh mac editor run" >&2
   echo "        ./build.sh rel linux windows game server" >&2
   echo "        ./build.sh android" >&2
+  echo "        ./build.sh ios" >&2
 }
 
 mode=""
@@ -50,6 +52,7 @@ want_mac=false
 want_linux=false
 want_windows=false
 want_android=false
+want_ios=false
 
 want_game=false
 want_editor=false
@@ -66,6 +69,7 @@ for arg in "$@"; do
     linux)           want_linux=true ;;
     windows)         want_windows=true ;;
     android)         want_android=true ;;
+    ios)             want_ios=true ;;
 
     game)            want_game=true ;;
     editor)          want_editor=true ;;
@@ -98,7 +102,7 @@ if [ -z "$mode" ]; then
   mode=dev
 fi
 
-if [ ${#os_list[@]} -eq 0 ] && [ "$want_android" = false ]; then
+if [ ${#os_list[@]} -eq 0 ] && [ "$want_android" = false ] && [ "$want_ios" = false ]; then
   # A Mac builds macOS and nothing else; a Linux host builds its own binaries and cross compiles windows
   if [ "$host_os" = "Darwin" ]; then
     os_list=(mac)
@@ -121,15 +125,19 @@ if { [ "$want_linux" = true ] || [ "$want_windows" = true ]; } && [ "$host_os" =
   exit 1
 fi
 
-if [ "$want_android" = true ]; then
+if [ "$want_android" = true ] || [ "$want_ios" = true ]; then
   if [ "$want_editor" = true ] || [ "$want_server" = true ]; then
-    echo "Android only builds the game, not the editor or the server" >&2
+    echo "Android and iOS only build the game, not the editor or the server" >&2
     exit 1
   fi
   if [ "$do_run" = true ]; then
-    echo "'run' does not support Android yet" >&2
+    echo "'run' does not support Android or iOS yet" >&2
     exit 1
   fi
+fi
+if [ "$want_ios" = true ] && [ "$host_os" != "Darwin" ]; then
+  echo "The iOS build needs Xcode, on a Mac" >&2
+  exit 1
 fi
 
 # Everything that differs between a dev and a release build is one of these.
@@ -281,6 +289,11 @@ if [ "$want_android" = true ]; then
   else
     ./android/build.sh
   fi
+fi
+
+if [ "$want_ios" = true ]; then
+  echo "----- game, for ios -----"
+  ./ios/build.sh
 fi
 
 if [ "$do_run" = true ]; then

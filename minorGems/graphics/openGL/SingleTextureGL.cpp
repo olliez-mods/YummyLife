@@ -30,7 +30,7 @@
 
 #include "SingleTextureGL.h"
 
-#ifdef __ANDROID__
+#ifdef MOBILE
 #include <vector>
 #endif
 
@@ -202,7 +202,7 @@ SingleTextureGL::~SingleTextureGL() {
 
 
 
-#ifdef __ANDROID__
+#ifdef MOBILE
 // black with this alpha, which is what desktop GL makes of GL_ALPHA data
 static std::vector<unsigned char> alphaToRGBA( const unsigned char *inAlpha,
                                                unsigned int inNumPixels ) {
@@ -420,7 +420,7 @@ void SingleTextureGL::setTextureData( unsigned char *inBytes,
         texDataFormat = GL_ALPHA;
         }
 
-#ifdef __ANDROID__
+#ifdef MOBILE
     // GLES can't convert formats while uploading
     std::vector<unsigned char> expanded;
     if( inAlphaOnly ) {
@@ -505,7 +505,7 @@ void SingleTextureGL::replaceTextureData( unsigned char *inBytes,
         texDataFormat = GL_ALPHA;
         }
 
-#ifdef __ANDROID__
+#ifdef MOBILE
     std::vector<unsigned char> expanded;
     if( inAlphaOnly ) {
         expanded = alphaToRGBA( inBytes, inWidth * inHeight );

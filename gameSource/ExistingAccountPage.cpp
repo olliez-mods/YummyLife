@@ -1,4 +1,4 @@
-#ifdef __ANDROID__
+#ifdef MOBILE
 #include "android/compat/androidApp.h"
 #endif
 #include "ExistingAccountPage.h"
@@ -369,7 +369,7 @@ ExistingAccountPage::ExistingAccountPage()
     mUpdateYummyLifeButton.addActionListener( this );
 
     mChangeGameButton = NULL;
-#ifdef __ANDROID__
+#ifdef MOBILE
     mChangeGameButton = new TextButton( mainFont, 450, -60, "CHANGE GAME" );
     setButtonStyle( mChangeGameButton );
     addComponent( mChangeGameButton );
@@ -846,7 +846,7 @@ void ExistingAccountPage::step() {
 
 
 void ExistingAccountPage::actionPerformed( GUIComponent *inTarget ) {
-#ifdef __ANDROID__
+#ifdef MOBILE
     if( inTarget == mChangeGameButton ) {
         androidChangeGame();
         return;

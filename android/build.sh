@@ -97,21 +97,7 @@ for abi in ${YL_ABIS//,/ }; do
   ) > "openssl-$abi.log" 2>&1 || { tail -20 "openssl-$abi.log"; exit 1; }
 done
 
-# OpenSSL ignores SSL_CERT_FILE inside an Android app, so httplib loads the file itself
-httplib="$here/../CPP-HTTPLib/httplib.h"
-python3 - "$httplib" <<'END'
-import sys
-p = sys.argv[1]
-s = open(p, newline='').read()
-mark = '#elif defined(__ANDROID__)'
-if mark not in s:
-    old = '#endif // _WIN32\n      if (!loaded) { SSL_CTX_set_default_verify_paths(ctx_); }'
-    if s.count(old) != 1: sys.exit('httplib.h changed, patch its load_certs by hand')
-    s = s.replace(old, mark + '\n      auto certs = getenv("SSL_CERT_FILE");\n'
-                  '      loaded = certs && SSL_CTX_load_verify_locations(ctx_, certs, nullptr);\n' + old)
-    open(p, 'w', newline='').write(s)
-    print('patched httplib.h for Android certificates')
-END
+python3 "$here/patchHttplib.py" "$here/../CPP-HTTPLib/httplib.h"
 
 if $release; then
   # only what bundleData.sh makes goes out

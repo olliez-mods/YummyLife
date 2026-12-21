@@ -1865,7 +1865,7 @@ void ScreenGL::start() {
                     }
                 }
             else if( event.type == SDL_VIDEORESIZE ) {
-#ifdef __ANDROID__
+#ifdef MOBILE
                 char canResize = true;
 #else
                 char canResize = ! mFullScreen;
@@ -2173,7 +2173,7 @@ void ScreenGL::start() {
                 mWide = pendingResizeW;
                 mHigh = pendingResizeH;
 
-#ifdef __ANDROID__
+#ifdef MOBILE
                 callbackResize( mWide, mHigh );
 #else
                 // SDL 1.2 loses the GL context on resize

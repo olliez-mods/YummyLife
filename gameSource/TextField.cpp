@@ -1,6 +1,6 @@
 #include "TextField.h"
 
-#ifdef __ANDROID__
+#ifdef MOBILE
 #include "android/compat/androidApp.h"
 #endif
 
@@ -1199,7 +1199,7 @@ void TextField::focus() {
 
     mContentsHidden = false;
 
-#ifdef __ANDROID__
+#ifdef MOBILE
     androidShowKeyboard( true );
 #endif
     }
@@ -1217,7 +1217,7 @@ void TextField::unfocus() {
 
     if( sFocusedTextField == this ) {
         sFocusedTextField = NULL;
-#ifdef __ANDROID__
+#ifdef MOBILE
         androidShowKeyboard( false );
 #endif
         if( mFireOnLeave ) {

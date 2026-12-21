@@ -17,7 +17,7 @@
 #include "minorGems/util/SettingsManager.h"
 #include "minorGems/util/log/AppLog.h"
 
-#ifdef __ANDROID__
+#ifdef MOBILE
 #include "android/compat/androidApp.h"
 #endif
 
@@ -548,7 +548,7 @@ static bool listMicrophones( ma_device_info *&outDevices, ma_uint32 &outCount ) 
 // the chosen microphone, or the system default if it is missing or fails
 static bool openMicrophone() {
     micLevel = 0;
-#ifdef __ANDROID__
+#ifdef MOBILE
     // without the permission Android records silence
     if( !androidMicAllowed() ) {
         androidAskMic();
@@ -765,7 +765,7 @@ bool hasMicrophone() {
 
 
 void retryMicrophone() {
-#ifdef __ANDROID__
+#ifdef MOBILE
     static double lastTry = 0;
     double now = game_getCurrentTime();
     if( !voiceOpen || captureOpen || now - lastTry < 1 ) {

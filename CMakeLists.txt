@@ -101,6 +101,39 @@ if(WIN32)
     # CPP-HTTPLib
     target_link_libraries(YummyEditor_windows opengl32 glu32 mingw32 SDLmain SDL wsock32 winmm ws2_32 shell32)
     target_link_options(YummyEditor_windows PRIVATE -mwindows -static-libstdc++ -static-libgcc)
+elseif(IOS)
+    # Built by ios/build.sh, which provides SDL3, OpenSSL and our own files in
+    # YL_IOS_DIR. The same app as Android: android/compat stands in for SDL 1.2
+    # and desktop GL, and ios/iosApp.mm does what Android does in Java.
+    add_definitions(-DMOBILE -DGLES -DGLES_SILENCE_DEPRECATION -DCPPHTTPLIB_OPENSSL_SUPPORT)
+    enable_language(OBJCXX)
+
+    add_executable(YummyLife_ios MACOSX_BUNDLE ${CLIENT_SOURCE_FILES} ${MINORGEMS_SOURCE_FILES}
+        android/compat/sdl12.cpp gameSource/GamePickerPage.cpp gameSource/dataSync.cpp
+        gameSource/downloadProcessAndroid.cpp ios/iosApp.mm)
+    target_compile_options(YummyLife_ios PRIVATE ${CLIENT_COMPILE_OPTIONS}
+        -w -fsigned-char -Wno-c++11-narrowing)
+    set_source_files_properties(ios/iosApp.mm PROPERTIES COMPILE_FLAGS -fobjc-arc)
+    target_include_directories(YummyLife_ios PRIVATE android/compat "${YL_IOS_DIR}/openssl/include")
+    set_target_properties(YummyLife_ios PROPERTIES
+        OUTPUT_NAME YummyLife
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/ios/Info.plist.in"
+        MACOSX_BUNDLE_GUI_IDENTIFIER com.yummylife.client
+        MACOSX_BUNDLE_BUNDLE_NAME YummyLife
+        MACOSX_BUNDLE_BUNDLE_VERSION "${YUMMYLIFE_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${YUMMYLIFE_VERSION}"
+        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
+
+    find_package(SDL3 REQUIRED CONFIG)
+    target_link_libraries(YummyLife_ios SDL3::SDL3 z
+        "${YL_IOS_DIR}/openssl/lib/libssl.a" "${YL_IOS_DIR}/openssl/lib/libcrypto.a"
+        "-framework OpenGLES" "-framework AVFoundation" "-framework Network")
+    yummylife_voice(YummyLife_ios)
+
+    # bundleData.sh's files, unpacked, which iosApp.mm copies to the game folders
+    add_custom_command(TARGET YummyLife_ios POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${YL_IOS_DIR}/client"
+            "$<TARGET_BUNDLE_DIR:YummyLife_ios>/client")
 elseif(APPLE)
     # enable_language(OBJC) needs CMake 3.16; only the mac build requires it
     if(CMAKE_VERSION VERSION_LESS 3.16)
@@ -198,7 +231,7 @@ elseif(ANDROID)
     # YL_ANDROID_DIR (where the OpenSSL builds are). android/compat stands in for
     # SDL 1.2 and desktop GL; GLES picks the engine's own GLES 1.1 drawing code.
     # LINUX stays undefined, it means X11, xclip and zenity.
-    add_definitions(-DGLES -DCPPHTTPLIB_OPENSSL_SUPPORT)
+    add_definitions(-DMOBILE -DGLES -DCPPHTTPLIB_OPENSSL_SUPPORT)
 
     # the game picker downloads the data, desktop doesn't have it yet
     add_library(main SHARED ${CLIENT_SOURCE_FILES} ${MINORGEMS_SOURCE_FILES}

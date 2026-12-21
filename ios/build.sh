@@ -1,0 +1,102 @@
+#!/bin/bash
+set -e
+
+# Builds the iOS app on a Mac with Xcode. The first run also fetches and builds
+# what it depends on.
+#
+#   ./build.sh          an unsigned YummyLife_ios.ipa in relbuild/, for AltStore,
+#                       Sideloadly and the like, which sign it with your Apple ID
+#                       (PREVIEW_BUILD=true for a preview)
+#   ./build.sh xcode    makes the Xcode project and opens it, to pick a team and
+#                       run it on a plugged in iPhone
+#
+#   YL_IOS_DIR   dependencies and build output        default: ~/yl-ios
+
+xcode=false
+case "${1:-}" in
+  "") ;;
+  xcode) xcode=true ;;
+  *) echo "usage: ./build.sh [xcode]" >&2; exit 1 ;;
+esac
+[ "$(uname -s)" = Darwin ] || { echo "iOS apps only build on a Mac" >&2; exit 1; }
+
+export YL_IOS_DIR="${YL_IOS_DIR:-$HOME/yl-ios}"
+
+here="$(cd "$(dirname "$0")" && pwd)"
+sdl=3.4.22
+sdl_sha=60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
+openssl=3.0.15
+ios_min=15.0
+cpus=$(sysctl -n hw.ncpu)
+
+mkdir -p "$YL_IOS_DIR/dl"
+cd "$YL_IOS_DIR/dl"
+
+# fetch URL FILE SHA256
+fetch() {
+  curl -fsSL -o "$2" "$1"
+  echo "$3  $2" | shasum -a 256 -c --quiet
+}
+
+if [ ! -f "../sdl3/lib/libSDL3.a" ]; then
+  echo ----- SDL3 -----
+  fetch "https://github.com/libsdl-org/SDL/releases/download/release-$sdl/SDL3-$sdl.tar.gz" sdl.tar.gz $sdl_sha
+  rm -rf sdl; mkdir sdl
+  tar xzf sdl.tar.gz -C sdl --strip-components=1
+  (
+    cmake -S sdl -B sdl/build -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=$ios_min -DCMAKE_BUILD_TYPE=Release \
+      -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF \
+      -DCMAKE_INSTALL_PREFIX="$YL_IOS_DIR/sdl3"
+    cmake --build sdl/build -j"$cpus"
+    cmake --install sdl/build
+  ) > sdl.log 2>&1 || { tail -20 sdl.log; exit 1; }
+fi
+
+if [ ! -f "../openssl/lib/libssl.a" ]; then
+  echo ----- OpenSSL -----
+  url="https://github.com/openssl/openssl/releases/download/openssl-$openssl/openssl-$openssl.tar.gz"
+  [ -f openssl.tar.gz ] || fetch "$url" openssl.tar.gz "$(curl -fsSL "$url.sha256" | grep -oE '[0-9a-f]{64}')"
+  rm -rf openssl; mkdir openssl
+  tar xzf openssl.tar.gz -C openssl --strip-components=1
+  (
+    cd openssl
+    ./Configure ios64-xcrun -mios-version-min=$ios_min no-shared no-tests \
+      --prefix="$YL_IOS_DIR/openssl" --libdir=lib
+    make -j"$cpus" build_libs
+    make install_dev
+  ) > openssl.log 2>&1 || { tail -20 openssl.log; exit 1; }
+fi
+
+python3 "$here/../android/patchHttplib.py" "$here/../CPP-HTTPLib/httplib.h"
+
+echo ----- our own files -----
+YL_ANDROID_DIR="$YL_IOS_DIR" "$here/../android/bundleData.sh"
+rm -rf "$YL_IOS_DIR/client"
+unzip -q "$YL_IOS_DIR/bundle/client.zip" -d "$YL_IOS_DIR/client"
+
+echo ----- app -----
+preview=OFF
+[ "${PREVIEW_BUILD:-}" = true ] && preview=ON
+cmake -S "$here/.." -B "$YL_IOS_DIR/build" -G Xcode \
+  -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$ios_min \
+  -DYL_IOS_DIR="$YL_IOS_DIR" -DSDL3_DIR="$YL_IOS_DIR/sdl3/lib/cmake/SDL3" \
+  -DPREVIEW_BUILD=$preview
+
+if $xcode; then
+  open "$YL_IOS_DIR/build/YummyLife.xcodeproj"
+  exit 0
+fi
+
+# Debug, like Android: the game needs -O0 and keeps its asserts
+cmake --build "$YL_IOS_DIR/build" --config Debug --target YummyLife_ios -- \
+  -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+
+app="$YL_IOS_DIR/build/Debug-iphoneos/YummyLife.app"
+out="$here/../relbuild"
+mkdir -p "$out"
+rm -rf "$YL_IOS_DIR/Payload" "$out/YummyLife_ios.ipa"
+mkdir "$YL_IOS_DIR/Payload"
+cp -R "$app" "$YL_IOS_DIR/Payload/"
+(cd "$YL_IOS_DIR" && zip -qry "$out/YummyLife_ios.ipa" Payload)
+ls -lh "$out/YummyLife_ios.ipa"

@@ -38,7 +38,7 @@ char tholCompat = false;
 
 
 
-#ifdef __ANDROID__
+#ifdef MOBILE
 #include "android/compat/androidApp.h"
 #endif
 #include <stdio.h>
@@ -119,7 +119,7 @@ CustomRandomSource randSource( 34957197 );
 #include "SettingsPage.h"
 #include "YumSettingsPage.h"
 #include "YumUpdatePage.h"
-#ifdef __ANDROID__
+#ifdef MOBILE
 #include "GamePickerPage.h"
 #endif
 #include "ReviewPage.h"
@@ -197,7 +197,7 @@ RebirthChoicePage *rebirthChoicePage;
 SettingsPage *settingsPage;
 YumSettingsPage *yumSettingsPage;
 YumUpdatePage *yumUpdatePage;
-#ifdef __ANDROID__
+#ifdef MOBILE
 static GamePickerPage *gamePickerPage = NULL;
 #endif
 ReviewPage *reviewPage;
@@ -979,7 +979,7 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
     enableObjectSearch( true );
 
 
-#ifdef __ANDROID__
+#ifdef MOBILE
     if( androidPickingGame() ) {
         // nothing to load until a game is picked, and then the app starts again
         gamePickerPage = new GamePickerPage();
@@ -1141,7 +1141,7 @@ static void drawFrameNoUpdate( char inUpdate );
 
 
 
-#ifdef __ANDROID__
+#ifdef MOBILE
 // there are no keys to press here, so the pause screen has buttons
 static const double PAUSE_BUTTON_W = 130;
 static const double PAUSE_BUTTON_H = 40;
@@ -1494,7 +1494,7 @@ static void drawPauseScreen() {
         if (quitMessage[i] == '%') {
             quitMessage[i] = HetuwMod::charKey_ConfirmExit;
         }
-#ifdef __ANDROID__
+#ifdef MOBILE
     drawPauseButtons();
 #endif
     }
@@ -1691,7 +1691,7 @@ void showDiedPage() {
 
 
 
-#ifdef __ANDROID__
+#ifdef MOBILE
 static void stepStayAlive() {
     static bool alive = false;
     static bool warned = false;
@@ -2155,7 +2155,7 @@ static void stepLoading() {
 
 
 void drawFrame( char inUpdate ) {    
-#ifdef __ANDROID__
+#ifdef MOBILE
     stepStayAlive();
 #endif
 
@@ -3413,7 +3413,7 @@ void pointerDrag( float inX, float inY ) {
 
 void pointerUp( float inX, float inY ) {
     if( isPaused() ) {
-#ifdef __ANDROID__
+#ifdef MOBILE
         pausedPointerUp( inX, inY );
 #endif
         return;

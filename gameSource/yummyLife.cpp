@@ -2285,6 +2285,8 @@ const char *NOTES_END_MARKER = "<!-- end of notes -->";
     const char *UPDATE_ASSET = "YummyLife_mac.zip";
 #elif defined(__ANDROID__)
     const char *UPDATE_ASSET = "YummyLife_android.apk";
+#elif defined(MOBILE)
+    const char *UPDATE_ASSET = "YummyLife_ios.ipa";
 #else
     const char *UPDATE_ASSET = "YummyLife_linux";
 #endif
@@ -2473,12 +2475,12 @@ void removeLeftovers() {
     discardDownload();
 }
 
-#elif defined(__ANDROID__)
+#elif defined(MOBILE)
 
-// an app can't replace itself, a new version comes as a new APK
+// an app can't replace itself, a new version comes as a new APK or IPA
 string exePath;
 bool findUpdateTarget( string *outReason ) {
-    *outReason = "on Android, install the new app from the release page";
+    *outReason = "on a phone, install the new app from the release page";
     return false;
 }
 FILE *openDownload() { return NULL; }

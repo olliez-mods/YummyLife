@@ -4,7 +4,7 @@
 #include <OpenGL/glu.h>
 
 
-#elif defined(__ANDROID__)
+#elif defined(MOBILE)
 
 #include "android/compat/glesCompat.h"
 
