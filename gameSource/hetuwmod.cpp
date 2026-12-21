@@ -341,7 +341,7 @@ bool HetuwMod::addBabyCoordsToList = false;
 
 bool HetuwMod::bRemapStart = true;
 bool HetuwMod::bDrawHungerWarning = false;
-bool HetuwMod::bCravingAutoSearch = true;
+bool HetuwMod::bCravingAutoSearch = false;
 char* HetuwMod::cravingSearchWord = NULL;
 bool HetuwMod::bDrawBabyFeedTimers = true;
 
@@ -945,7 +945,7 @@ void HetuwMod::onSettingsChanged() {
 }
 
 void HetuwMod::initSettings() {
-	const int cfgVersionLatest = 9;
+	const int cfgVersionLatest = 10;
 	static int cfgVersionActive = cfgVersionLatest;
 
 	yumConfig::registerSetting("cfg_version", cfgVersionActive, {preComment: "// this file will be created whenever you start the mod\n// if you want to reset this file, just delete it\n\n", hidden: true});
@@ -1229,6 +1229,10 @@ void HetuwMod::initSettings() {
 			phexIsEnabledAsConfigured = true;
 			phexStartOffline = true;
 		}
+	}
+	if(cfgVersionActive < 10) {
+		// craving auto search is now off by default
+		bCravingAutoSearch = false;
 	}
 	if (compatPhexForceLeft) {
 		phexSide = PHEX_ON_LEFT;
