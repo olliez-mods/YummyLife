@@ -3170,7 +3170,7 @@ void LivingLifePage::hetuwSetNextActionEating( bool b ) {
 int LivingLifePage::hetuwGetMapI( int tileX, int tileY ) {
 	int mapX = tileX - mMapOffsetX + mMapD / 2;
 	int mapY = tileY - mMapOffsetY + mMapD / 2;
-	if (mapX >= mMapD || mapY >= mMapD) return -1;
+	if (mapX < 0 || mapY < 0 || mapX >= mMapD || mapY >= mMapD) return -1;
 	return mapY * mMapD + mapX;
 }
 

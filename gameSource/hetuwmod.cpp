@@ -5872,6 +5872,35 @@ void HetuwMod::removeSearches( bool onlyLast ) {
 	}
 }
 
+// YummyLife:  how many searched objects are around, contained ones included
+int HetuwMod::countSearchMatches() {
+	int radius = 32;
+	int count = 0;
+	for (int x = ourLiveObject->xd - radius; x < ourLiveObject->xd + radius; x++) {
+		for (int y = ourLiveObject->yd - radius; y < ourLiveObject->yd + radius; y++) {
+			// off the loaded map, it would wrap onto another row
+			int mapI = livingLifePage->hetuwGetMapI( x, y );
+			if (mapI < 0) continue;
+
+			int objId = livingLifePage->hetuwGetObjId( x, y );
+			if (objId > 0 && objId < maxObjects && objIsBeingSearched[objId]) count++;
+
+			for (int i=0; i < mMapContainedStacks[mapI].size(); i++) {
+				int id = mMapContainedStacks[mapI].getElementDirect(i);
+				if (id > 0 && id < maxObjects && objIsBeingSearched[id]) count++;
+			}
+			for (int i=0; i < mMapSubContainedStacks[mapI].size(); i++) {
+				SimpleVector<int> *vec = mMapSubContainedStacks[mapI].getElement(i);
+				for (int k=0; k < vec->size(); k++) {
+					int id = vec->getElementDirect(k);
+					if (id > 0 && id < maxObjects && objIsBeingSearched[id]) count++;
+				}
+			}
+		}
+	}
+	return count;
+}
+
 void HetuwMod::drawSearchList() {
 	int mouseX, mouseY;
 	livingLifePage->hetuwGetMouseXY( mouseX, mouseY );
@@ -5895,14 +5924,17 @@ void HetuwMod::drawSearchList() {
 		return;
 	}
 
-	float biggestTextWidth = 0;
+	char countText[32];
+	snprintf(countText, sizeof(countText), "%d FOUND", countSearchMatches());
+
+	float biggestTextWidth = livingLifePage->hetuwMeasureScaledHandwritingFont( countText, guiScale );
 	for (unsigned i=0; i<searchWordList.size(); i++) {
 		float textWidth = livingLifePage->hetuwMeasureScaledHandwritingFont( searchWordList[i], guiScale );
 		if (textWidth > biggestTextWidth) biggestTextWidth = textWidth;
 	}
 
 	int bckgrRecWidthHalf = (int)(10)*guiScale+(biggestTextWidth/2);
-	int bckgrRecHeightHalf = (int)(10 + searchWordList.size()*12.5f)*guiScale;
+	int bckgrRecHeightHalf = (int)(10 + (searchWordList.size()+1)*12.5f)*guiScale;
 
 	doublePair bckgrRecPos = lastScreenViewCenter;
 	if (iDrawPlayersInRangePanel > 0) {
@@ -5920,6 +5952,9 @@ void HetuwMod::drawSearchList() {
 
 	textPos.x -= 10*guiScale;
 	textPos.y += 2*guiScale;
+	setDrawColor( 1.0, 1.0, 1.0, 1.0 );
+	textPos.y -= 25*guiScale;
+	livingLifePage->hetuwDrawScaledHandwritingFont( countText, textPos, guiScale, alignRight );
 	setDrawColor( 0.3, 1.0, 0, 1.0 );
 	for (int k=0; (unsigned)k < searchWordList.size(); k++) {
 		textPos.y -= 25*guiScale;

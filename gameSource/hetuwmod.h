@@ -808,6 +808,7 @@ private:
 	static void drawPlayersInRangePanel();
 
 	static void drawSearchList();
+	static int countSearchMatches();
 
 	static float mapScale;
 	static float mapOffsetX;
