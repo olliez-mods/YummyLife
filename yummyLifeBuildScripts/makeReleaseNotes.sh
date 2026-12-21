@@ -3,7 +3,7 @@ set -e
 
 # Prints the markdown body for a GitHub release to stdout.
 #
-#   ./yummyLifeBuildScripts/makeReleaseNotes.sh v438.1 artifacts owner/repo [test]
+#   ./yummyLifeBuildScripts/makeReleaseNotes.sh v438.1 artifacts owner/repo [preview]
 #
 # Asset sizes are read off the files in <artifact-dir>, so the tables always
 # describe what is actually being uploaded. Any asset that is missing is dropped
@@ -12,10 +12,10 @@ set -e
 TAG=$1
 ART_DIR=$2
 REPO=$3
-TEST=${4:-false}
+PREVIEW=${4:-false}
 
 if [ -z "$TAG" ] || [ -z "$ART_DIR" ] || [ -z "$REPO" ]; then
-  echo "Usage: $0 <tag> <artifact-dir> <owner/repo> [test]" >&2
+  echo "Usage: $0 <tag> <artifact-dir> <owner/repo> [preview]" >&2
   exit 1
 fi
 
@@ -62,9 +62,9 @@ serverRow() {
   printf '| %s | %s | %s | %s |\n' "$1" "${bin:-—}" "${ohol:-—}" "${ahap:-—}"
 }
 
-if [ "$TEST" = true ]; then
+if [ "$PREVIEW" = true ]; then
   cat <<'EOT'
-# ⚠️ THIS IS A TEST RELEASE
+# ⚠️ THIS IS A PREVIEW RELEASE
 
 A mid-version build put up for testing, not a finished release — **it may be
 unstable**. The window title says PREVIEW BUILD so you can tell it apart from a

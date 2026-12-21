@@ -4,11 +4,11 @@ project(YummyLife)
 
 set(CMAKE_CXX_STANDARD 14)
 
-option(TEST_BUILD "Enable test build features" OFF)
+option(DEV_BUILD "Enable dev build features" OFF)
 option(PREVIEW_BUILD "Enable preview build features" OFF)
 
-if (TEST_BUILD)
-    add_compile_definitions(TEST_BUILD=1)
+if (DEV_BUILD)
+    add_compile_definitions(DEV_BUILD=1)
 endif()
 
 if (PREVIEW_BUILD)

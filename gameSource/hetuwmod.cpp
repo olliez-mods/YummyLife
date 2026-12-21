@@ -1242,11 +1242,11 @@ void HetuwMod::initSettings() {
 	// To Force disable / enable options when in/out of DEBUG mode
 
 	// When in DEBUG mode
-	#ifdef TEST_BUILD
+	#ifdef DEV_BUILD
 	#endif
 
 	// When in RELEASE mode
-	#ifndef TEST_BUILD
+	#ifndef DEV_BUILD
 		bRequestGraveInfoFromPhex = false;
 		bRequestAllGraves = false;
 		bRenderGraveLeaderboards = false;

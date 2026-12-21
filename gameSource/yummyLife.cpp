@@ -1490,9 +1490,9 @@ void YummyLife::LiveResources::initLiveResources(const char* clientVersionTag) {
         bool isTestResource = resourceInfo.value("isTestResource", false);
         string resourceHash = resourceInfo.value("hash", "");
 
-        // Skip test resources if not a test build
+        // Skip test resources if not a dev build
         if (isTestResource) {
-        #ifndef TEST_BUILD
+        #ifndef DEV_BUILD
             continue;
         #endif
         }

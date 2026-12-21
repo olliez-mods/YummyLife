@@ -351,8 +351,8 @@ const char *getWindowTitle() {
 		char title[256] = "";
 		snprintf(title, sizeof(title), "YummyLife v%d%s (%s) - Oliver", binVersionNumber, yumSubVersion, gameMode);
 
-        #ifdef TEST_BUILD
-        strcat(title, " (TEST BUILD)");
+        #ifdef DEV_BUILD
+        strcat(title, " (DEV BUILD)");
         #endif
 
         #ifdef PREVIEW_BUILD

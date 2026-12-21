@@ -159,7 +159,7 @@ Here is where each one lands:
 The packaged folders are what the Releases page carries; `<game>` is `OHOL` or `AHAP`,
 and they are built by the two scripts described under [Making a release](#making-a-release).
 
-A dev build is compiled with `TEST_BUILD`, which marks the window title and enables
+A dev build is compiled with `DEV_BUILD`, which marks the window title and enables
 test-only features; a release build is what the Releases page carries. Release builds
 start clean every time, dev builds reuse the previous one and are much faster. Only the
 client is renamed per mode: the editor and the server keep one name in both, so that a
@@ -445,11 +445,11 @@ Notes:
 - note 2
 ```
 
-**Test builds.** Running the workflow manually with `test_release` puts up a
+**Preview builds.** Running the workflow manually with `preview_release` puts up a
 mid-version build for people to try. It bumps nothing: the tag is the current version
-plus the next free `-test-N`, so `v438.1-test-1`, `v438.1-test-2` and so on against the
-same version. It is compiled with `PREVIEW_BUILD`, which marks the window title, the
-notes carry a "THIS IS A TEST RELEASE" banner, and it is marked as a GitHub pre-release.
+plus the next free `-preview.N`, so `v438.1-preview.1`, `v438.1-preview.2` and so on
+against the same version. It is compiled with `PREVIEW_BUILD`, which marks the window
+title, the notes carry a "THIS IS A PREVIEW RELEASE" banner, and it is marked as a GitHub pre-release.
 
 # Merging upstream changes
 

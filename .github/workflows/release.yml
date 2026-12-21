@@ -12,8 +12,8 @@ on:
         required: false
         default: true
         type: boolean
-      test_release:
-        description: 'Test build'
+      preview_release:
+        description: 'Preview build'
         required: false
         default: false
         type: boolean
@@ -62,14 +62,14 @@ jobs:
           fi
           TAG="v${V}${S}"
 
-          # A test release is a mid-version build handed out for testing. It does
-          # not bump anything, so several stack up against the same base version
-          # and the tag gets the next free -test-N suffix.
-          if [ "${{ inputs.test_release }}" = true ]; then
+          # A preview release is a mid-version build handed out for testing. It
+          # does not bump anything, so several stack up against the same base
+          # version and the tag gets the next free -preview.N suffix.
+          if [ "${{ inputs.preview_release }}" = true ]; then
             LAST=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
-                     | grep "^${TAG}-test-" | sed "s/^${TAG}-test-//" \
+                     | grep "^${TAG}-preview\." | sed "s/^${TAG}-preview\.//" \
                      | grep '^[0-9][0-9]*$' | sort -n | tail -1)
-            TAG="${TAG}-test-$(( ${LAST:-0} + 1 ))"
+            TAG="${TAG}-preview.$(( ${LAST:-0} + 1 ))"
           fi
 
           echo "tag=$TAG" >> $GITHUB_OUTPUT
@@ -107,8 +107,8 @@ jobs:
     if: needs.check.outputs.needed == 'true'
     runs-on: ubuntu-latest
     env:
-      # A test build is what the preview build used to be: marks the window title
-      PREVIEW_BUILD: ${{ inputs.test_release }}
+      # marks the window title
+      PREVIEW_BUILD: ${{ inputs.preview_release }}
     steps:
       - uses: actions/checkout@v4
 
@@ -189,8 +189,8 @@ jobs:
     if: needs.check.outputs.needed == 'true'
     runs-on: macos-latest
     env:
-      # A test build is what the preview build used to be: marks the window title
-      PREVIEW_BUILD: ${{ inputs.test_release }}
+      # marks the window title
+      PREVIEW_BUILD: ${{ inputs.preview_release }}
     steps:
       - uses: actions/checkout@v4
 
@@ -259,7 +259,7 @@ jobs:
     if: needs.check.outputs.needed == 'true'
     runs-on: ubuntu-latest
     env:
-      PREVIEW_BUILD: ${{ inputs.test_release }}
+      PREVIEW_BUILD: ${{ inputs.preview_release }}
     steps:
       - uses: actions/checkout@v4
 
@@ -335,7 +335,7 @@ jobs:
             "${{ needs.check.outputs.tag }}" \
             ./artifacts \
             "${{ github.repository }}" \
-            "${{ inputs.test_release || false }}" > notes.md
+            "${{ inputs.preview_release || false }}" > notes.md
           cat notes.md
 
       - name: Create release
@@ -355,8 +355,8 @@ jobs:
             DRAFT=--draft
           fi
 
-          # Only test builds get the pre-release flag.
-          if [ "${{ inputs.test_release }}" = true ]; then
+          # Only preview builds get the pre-release flag.
+          if [ "${{ inputs.preview_release }}" = true ]; then
             PRERELEASE=--prerelease
           else
             PRERELEASE=

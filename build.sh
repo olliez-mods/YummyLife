@@ -125,7 +125,7 @@ if [ "$mode" = release ]; then
   name_game_windows=YummyLife_windows.exe
 else
   outdir=devbuild
-  cmake_flags="-DTEST_BUILD=ON"
+  cmake_flags="-DDEV_BUILD=ON"
   name_game_mac=YummyLife_dev_mac.app
   name_game_linux=YummyLife_dev_linux
   name_game_windows=YummyLife_dev_windows.exe
