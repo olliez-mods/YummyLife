@@ -15,6 +15,7 @@ rm -f "$out"
 
 # for HTTPS from C++, the system's own bundle of Mozilla's certificates
 certs=/etc/ssl/certs/ca-certificates.crt
+[ -f "$certs" ] || certs=/etc/ssl/cert.pem # macOS
 [ -f "$certs" ] || { echo "missing $certs, install ca-certificates" >&2; exit 1; }
 
 # 2HOL's servers go first, the app keeps whichever settings file it writes first
