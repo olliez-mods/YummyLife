@@ -3692,7 +3692,9 @@ void HetuwMod::actionGammaRelativeToMe( int x, int y ) {
 	x = livingLifePage->sendX(x);
 	y = livingLifePage->sendY(y);
 	char msg[32];
-	snprintf( msg, sizeof(msg), "SWAP %d %d#", x, y);
+	// YummyLife:  THOL doesn't know SWAP, DROP does the same there
+	if( tholCompat ) snprintf( msg, sizeof(msg), "DROP %d %d -1#", x, y);
+	else snprintf( msg, sizeof(msg), "SWAP %d %d#", x, y);
 	livingLifePage->hetuwSetNextActionMessage( msg, x, y );
 }
 
