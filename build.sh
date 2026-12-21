@@ -6,7 +6,8 @@ set -e
 #   ./build.sh [mode] [os]... [target]... ["run"]
 #
 #   mode      dev (the default) or rel/release
-#   OS        mac/macos, linux, windows - defaults to what this host builds
+#   OS        mac/macos, linux, windows, android - defaults to what this host
+#             builds, never android
 #   target    game (the default), editor, server
 #   run       optional, launches everything this run built
 #
@@ -20,22 +21,27 @@ set -e
 # and the Linux and Windows builds are the ones Docker and WSL provide - the
 # Windows one by cross-compiling with mingw, since Windows is never the host.
 #
+# Android has its own toolchain, so 'android' hands off to android/build.sh,
+# after any other OS. It only builds the game.
+#
 # Note for Docker: You may need to have this run twice, first time it runs it might
 # fail because of missing CMakeCache.txt, but it will generate it for the second run.
 
 host_os=$(uname -s)
 
 usage() {
-  echo "usage: ./build.sh [dev|rel] [mac|linux|windows ...] [game|editor|server ...] [run]" >&2
+  echo "usage: ./build.sh [dev|rel] [mac|linux|windows|android ...] [game|editor|server ...] [run]" >&2
   echo >&2
   echo "  mode    dev, rel (or release)          default: dev" >&2
   echo "  OS      mac (or macos), linux, windows default: what this host builds" >&2
+  echo "          android                        never by default" >&2
   echo "  target  game, editor, server           default: game" >&2
   echo "  run     launch everything just built   optional" >&2
   echo >&2
   echo "  e.g.  ./build.sh" >&2
   echo "        ./build.sh mac editor run" >&2
   echo "        ./build.sh rel linux windows game server" >&2
+  echo "        ./build.sh android" >&2
 }
 
 mode=""
@@ -43,6 +49,7 @@ mode=""
 want_mac=false
 want_linux=false
 want_windows=false
+want_android=false
 
 want_game=false
 want_editor=false
@@ -58,6 +65,7 @@ for arg in "$@"; do
     mac|macos)       want_mac=true ;;
     linux)           want_linux=true ;;
     windows)         want_windows=true ;;
+    android)         want_android=true ;;
 
     game)            want_game=true ;;
     editor)          want_editor=true ;;
@@ -90,7 +98,7 @@ if [ -z "$mode" ]; then
   mode=dev
 fi
 
-if [ ${#os_list[@]} -eq 0 ]; then
+if [ ${#os_list[@]} -eq 0 ] && [ "$want_android" = false ]; then
   # A Mac builds macOS and nothing else; a Linux host builds its own binaries and cross compiles windows
   if [ "$host_os" = "Darwin" ]; then
     os_list=(mac)
@@ -111,6 +119,17 @@ fi
 if { [ "$want_linux" = true ] || [ "$want_windows" = true ]; } && [ "$host_os" = "Darwin" ]; then
   echo "The Linux and Windows builds have to run in Docker or WSL, not on a Mac" >&2
   exit 1
+fi
+
+if [ "$want_android" = true ]; then
+  if [ "$want_editor" = true ] || [ "$want_server" = true ]; then
+    echo "Android only builds the game, not the editor or the server" >&2
+    exit 1
+  fi
+  if [ "$do_run" = true ]; then
+    echo "'run' does not support Android yet" >&2
+    exit 1
+  fi
 fi
 
 # Everything that differs between a dev and a release build is one of these.
@@ -186,7 +205,8 @@ done
 # keeps the CMake folders, and with them the CMakeCache, so that it can build
 # incrementally.
 if [ "$mode" = release ]; then
-  rm -rf "$outdir"
+  # an Android-only run leaves the desktop builds alone
+  if [ ${#os_list[@]} -gt 0 ]; then rm -rf "$outdir"; fi
 else
   for artifact in "${artifacts[@]}"; do
     rm -rf "${outdir:?}/${artifact:?}"
@@ -232,7 +252,7 @@ fi
 # also push a game that an earlier run happened to leave in $outdir.
 copied=false
 for dst in ahap ohol; do
-  if [ -e ~/$dst ]; then
+  if [ ${#artifacts[@]} -gt 0 ] && [ -e ~/$dst ]; then
     copied=true
     echo Copying to ~/$dst
     for artifact in "${artifacts[@]}"; do
@@ -248,8 +268,19 @@ done
 # Say where the build went either way. Without this the copy step is silent
 # when neither folder is there, which reads like it copied and looks the same
 # as the folder having gone missing.
-if [ "$copied" = false ]; then
+if [ "$copied" = false ] && [ ${#artifacts[@]} -gt 0 ]; then
   echo "Built into $outdir/ (neither ~/ahap nor ~/ohol exists, so nothing was copied)"
+fi
+
+# Last, as it is the slow one. It writes into $outdir itself, and takes
+# PREVIEW_BUILD from the environment like the rest.
+if [ "$want_android" = true ]; then
+  echo "----- game, for android -----"
+  if [ "$mode" = release ]; then
+    ./android/build.sh rel
+  else
+    ./android/build.sh
+  fi
 fi
 
 if [ "$do_run" = true ]; then

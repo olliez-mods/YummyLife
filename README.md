@@ -109,7 +109,7 @@ its default:
 | | values | default |
 | --- | --- | --- |
 | mode | `dev`, `rel` (or `release`) | `dev` |
-| OS | `mac` (or `macos`), `linux`, `windows` | what this host builds |
+| OS | `mac` (or `macos`), `linux`, `windows`, `android` | what this host builds, never `android` |
 | target | `game`, `editor`, `server` | `game` |
 | run | `run` | off |
 
@@ -119,6 +119,7 @@ its default:
 ./build.sh mac editor run            # just the editor, then launch it
 ./build.sh rel linux windows game    # the release clients for both
 ./build.sh linux game server run     # two targets, launched together
+./build.sh rel android               # the signed APK, through android/build.sh
 ```
 
 The OS default is what this host can produce: `mac` on a Mac, and `linux windows` on a

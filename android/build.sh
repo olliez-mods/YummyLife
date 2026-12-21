@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-# Builds the Android app, from Linux or WSL. Needs JDK 17 and the Android SDK
+# Builds the Android app, from Linux, WSL or macOS. Needs JDK 17 and the Android SDK
 # command line tools. The first run also fetches and builds what it depends on.
 #
 #   ./build.sh        a debug build, for phones and the emulator
@@ -34,13 +34,24 @@ sdl_sha=803fe14168ce74c638b16a1188d845e893cc52f934795af4cd934861907c3907
 openssl=3.0.15
 gradle=8.11.1
 
+# the NDK has one darwin-x86_64 folder for both kinds of Mac
+if [ "$(uname -s)" = Darwin ]; then
+  ndk_host=darwin-x86_64
+  sha256check() { shasum -a 256 -c --quiet; }
+  cpus=$(sysctl -n hw.ncpu)
+else
+  ndk_host=linux-x86_64
+  sha256check() { sha256sum -c --quiet; }
+  cpus=$(nproc)
+fi
+
 mkdir -p "$YL_ANDROID_DIR"/{dl,libs}
 cd "$YL_ANDROID_DIR/dl"
 
 # fetch URL FILE SHA256
 fetch() {
   curl -fsSL -o "$2" "$1"
-  echo "$3  $2" | sha256sum -c --quiet
+  echo "$3  $2" | sha256check
 }
 
 if [ ! -d "$ANDROID_HOME/ndk/$ndk" ]; then
@@ -78,10 +89,10 @@ for abi in ${YL_ABIS//,/ }; do
   (
     cd "openssl-$abi"
     export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/$ndk"
-    export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+    export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$ndk_host/bin:$PATH"
     ./Configure $target -D__ANDROID_API__=24 no-shared no-tests \
       --prefix="$YL_ANDROID_DIR/openssl/$abi" --libdir=lib
-    make -j"$(nproc)" build_libs
+    make -j"$cpus" build_libs
     make install_dev
   ) > "openssl-$abi.log" 2>&1 || { tail -20 "openssl-$abi.log"; exit 1; }
 done
