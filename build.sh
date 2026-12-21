@@ -293,7 +293,11 @@ fi
 
 if [ "$want_ios" = true ]; then
   echo "----- game, for ios -----"
-  ./ios/build.sh
+  if [ "$mode" = release ]; then
+    ./ios/build.sh rel
+  else
+    ./ios/build.sh
+  fi
 fi
 
 if [ "$do_run" = true ]; then

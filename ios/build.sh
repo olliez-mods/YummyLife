@@ -4,8 +4,10 @@ set -e
 # Builds the iOS app on a Mac with Xcode. The first run also fetches and builds
 # what it depends on.
 #
-#   ./build.sh          an unsigned YummyLife_ios.ipa in relbuild/, for AltStore,
-#                       Sideloadly and the like, which sign it with your Apple ID
+#   ./build.sh          an unsigned YummyLife_dev_ios.ipa in devbuild/, for
+#                       AltStore, Sideloadly and the like, which sign it with
+#                       your Apple ID
+#   ./build.sh rel      the same, as YummyLife_ios.ipa in relbuild/
 #                       (PREVIEW_BUILD=true for a preview)
 #   ./build.sh xcode    makes the Xcode project and opens it, to pick a team and
 #                       run it on a plugged in iPhone
@@ -13,10 +15,12 @@ set -e
 #   YL_IOS_DIR   dependencies and build output        default: ~/yl-ios
 
 xcode=false
+release=false
 case "${1:-}" in
   "") ;;
+  rel|release) release=true ;;
   xcode) xcode=true ;;
-  *) echo "usage: ./build.sh [xcode]" >&2; exit 1 ;;
+  *) echo "usage: ./build.sh [rel|xcode]" >&2; exit 1 ;;
 esac
 [ "$(uname -s)" = Darwin ] || { echo "iOS apps only build on a Mac" >&2; exit 1; }
 
@@ -93,10 +97,14 @@ cmake --build "$YL_IOS_DIR/build" --config Debug --target YummyLife_ios -- \
   -sdk iphoneos CODE_SIGNING_ALLOWED=NO
 
 app="$YL_IOS_DIR/build/Debug-iphoneos/YummyLife.app"
-out="$here/../relbuild"
-mkdir -p "$out"
-rm -rf "$YL_IOS_DIR/Payload" "$out/YummyLife_ios.ipa"
+if $release; then
+  out=relbuild/YummyLife_ios.ipa
+else
+  out=devbuild/YummyLife_dev_ios.ipa
+fi
+mkdir -p "$here/../$(dirname $out)"
+rm -rf "$YL_IOS_DIR/Payload" "$here/../$out"
 mkdir "$YL_IOS_DIR/Payload"
 cp -R "$app" "$YL_IOS_DIR/Payload/"
-(cd "$YL_IOS_DIR" && zip -qry "$out/YummyLife_ios.ipa" Payload)
-ls -lh "$out/YummyLife_ios.ipa"
+(cd "$YL_IOS_DIR" && zip -qry "$here/../$out" Payload)
+echo "Built $out"
