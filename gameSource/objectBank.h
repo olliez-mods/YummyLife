@@ -246,6 +246,9 @@ typedef struct ObjectRecord {
         
         // true if nothing can be added/removed from container
         char slotsLocked;
+
+        // YummyLife:  2HOL, clicking a slot never swaps into it
+        char slotsNoSwap;
         
 
         int numSprites;

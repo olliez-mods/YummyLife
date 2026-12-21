@@ -1645,8 +1645,14 @@ ObjectRecord *scanObjectRecordFromString( const char *inString ) {
             }
 
 
-        // YummyLife: 2HOL compatability: Fix later
+        // YummyLife:  2HOL only, containers whose slots can't be swapped into
+        r->slotsNoSwap = 0;
         if( strstr( lines[next], "slotsNoSwap=" ) != NULL ) {
+            int flagRead = 0;
+            sscanf( lines[next], "slotsNoSwap=%d", &flagRead );
+
+            r->slotsNoSwap = flagRead;
+
             next++;
             }
                 
@@ -4386,6 +4392,7 @@ int addObject( const char *inDescription,
     
     r->slotTimeStretch = inSlotTimeStretch;
     r->slotsLocked = inSlotsLocked;
+    r->slotsNoSwap = 0;
 
     r->numSprites = inNumSprites;
     

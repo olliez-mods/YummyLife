@@ -26013,14 +26013,17 @@ void LivingLifePage::hetuwClickMove( float x, float y ) {
 
 // an attack is a right click with shift held
 static char touchAttacking = false;
+static char touchRightClicking = false;
 
-void LivingLifePage::touchClick( float inX, float inY, bool inAttack ) {
+void LivingLifePage::touchClick( float inX, float inY, bool inAttack, bool inRight ) {
     touchClicking = true;
     touchAttacking = inAttack;
+    touchRightClicking = inRight;
     pointerMove( inX, inY );
     pointerDown( inX, inY );
     pointerUp( inX, inY );
     touchAttacking = false;
+    touchRightClicking = false;
     touchClicking = false;
     }
 
@@ -26229,7 +26232,7 @@ void LivingLifePage::pointerDown( float inX, float inY ) {
 
     char modClick = false;
     
-    if( touchAttacking || ( mEKeyDown && mEKeyEnabled ) || ( isLastMouseButtonRight() && !mForceGroundClick ) ) { // hetuw mod && !mForceGroundClick
+    if( touchAttacking || touchRightClicking || ( mEKeyDown && mEKeyEnabled ) || ( isLastMouseButtonRight() && !mForceGroundClick ) ) { // hetuw mod && !mForceGroundClick
         modClick = true;
         }
     
@@ -27408,6 +27411,19 @@ void LivingLifePage::pointerDown( float inX, float inY ) {
             
             char send = false;
             
+            // YummyLife:  2HOL swaps with a permanent object if it can
+            // still be picked up bare-handed, like a pile
+            char targetIsTrulyPermanent = 
+                destID != 0 && getObject( destID )->permanent;
+            if( tholCompat && targetIsTrulyPermanent ) {
+                TransRecord *pickupTrans = getPTrans( 0, destID );
+                if( pickupTrans != NULL &&
+                    pickupTrans->newActor != 0 &&
+                    pickupTrans->newTarget == 0 ) {
+                    targetIsTrulyPermanent = false;
+                    }
+                }
+            
             if( tryingToPickUpBaby ) {
                 action = "BABY";
                 if( p.hitOtherPerson ) {
@@ -27534,14 +27550,38 @@ void LivingLifePage::pointerDown( float inX, float inY ) {
                     // consider doing that as a USE
                     ObjectRecord *destObj = getObject( destID );
                     
-                    if( destObj->numSlots > p.hitSlotIndex &&
+                    char useContained = 
+                        destObj->numSlots > p.hitSlotIndex &&
                         strstr( destObj->description, "+useOnContained" )
-                        != NULL ) {
+                        != NULL;
+                    
+                    // YummyLife:  2HOL only does this when the slot holds
+                    // something with a bare-hand transition, and the
+                    // container itself has none
+                    if( useContained && tholCompat ) {
+                        useContained = false;
+                        int mapI = getMapIndex( p.closestCellX, 
+                                                p.closestCellY );
+                        if( p.hitSlotIndex > -1 && mapI != -1 &&
+                            getTrans( 0, destID ) == NULL &&
+                            mMapContainedStacks[mapI].size() > 
+                            p.hitSlotIndex ) {
+                            int containedID = 
+                                mMapContainedStacks[mapI].getElementDirect(
+                                    p.hitSlotIndex );
+                            useContained = 
+                                getTrans( 0, containedID ) != NULL;
+                            }
+                        }
+                    
+                    if( useContained ) {
                         action = "USE";
                         useExtraIParam = p.hitSlotIndex;
                         }
                     }
                 
+                // YummyLife:  2HOL containers that never swap into a slot
+                if( getObject( destID )->slotsNoSwap ) p.hitSlotIndex = -1;
 
                 send = true;
                 delete [] extra;
@@ -27557,7 +27597,7 @@ void LivingLifePage::pointerDown( float inX, float inY ) {
             else if( modClick && ourLiveObject->holdingID != 0 &&
                      destID != 0 &&
                      getNumContainerSlots( destID ) == 0 &&
-                     ! getObject( destID )->permanent ) {
+                     ! targetIsTrulyPermanent ) {
                 action = "DROP";
                 send = true;
                 }

@@ -86,7 +86,7 @@ static int aimFinger = -1;
 static doublePair aimStart = { 0, 0 };
 static doublePair aimPos = { 0, 0 };
 
-enum Armed { NOTHING, SWAP, ATTACK };
+enum Armed { NOTHING, ALT, ATTACK };
 static Armed armed = NOTHING;
 static double armedTime = 0;
 
@@ -357,7 +357,7 @@ static const Button buttons[][BUTTONS_PER_PAGE] = { {
     { "BACKPACK", [](){ usePack( false ); }, hasPack },
     { "PACK SWAP", [](){ usePack( true ); }, hasPack },
     { "BABY", [](){ H::pickUpBabyInRange(); }, NULL },
-    { "SWAP", [](){ arm( SWAP, "SWAP: SWIPE OR TAP" ); }, holding },
+    { "ALT USE", [](){ arm( ALT, "ALT USE: SWIPE OR TAP" ); }, NULL },
     { "CHAT", [](){ pressKey( 13 ); }, NULL },
     { "MORE", [](){ menuPage = 1; }, NULL },
     { "KEYBOARD", toggleKeyboard, NULL },
@@ -488,9 +488,18 @@ static void act( const Gesture &inGesture ) {
     if( left != NULL && left->role == GestureRecognizer::STEER ) stopWalking();
     char text[64];
     const char *name = "USE";
-    if( armed == SWAP ) {
-        HetuwMod::actionGammaRelativeToMe( inGesture.dirX, inGesture.dirY );
-        name = "SWAP";
+    if( armed == ALT ) {
+        // swapping keeps its own message, anything else is a right click
+        if( holding() ) {
+            HetuwMod::actionGammaRelativeToMe( inGesture.dirX, inGesture.dirY );
+            name = "SWAP";
+        }
+        else {
+            page->touchClick( ( HetuwMod::ourLiveObject->xd + inGesture.dirX ) * CELL_D,
+                              ( HetuwMod::ourLiveObject->yd + inGesture.dirY ) * CELL_D,
+                              false, true );
+            name = "ALT USE";
+        }
         armed = NOTHING;
     }
     else if( inGesture.special ) {
@@ -528,8 +537,8 @@ static void play( const Waiting &inWaiting ) {
         show( "WALK TO TARGET" );
     }
     else if( g.type == GestureRecognizer::AIM_USE ) {
-        page->touchClick( at.x, at.y, armed == ATTACK );
-        show( armed == ATTACK ? "ATTACK TARGET" : "USE TARGET" );
+        page->touchClick( at.x, at.y, armed == ATTACK, armed == ALT );
+        show( armed == ATTACK ? "ATTACK TARGET" : armed == ALT ? "ALT USE TARGET" : "USE TARGET" );
         armed = NOTHING;
     }
     else if( g.type == GestureRecognizer::TAP && armed == ATTACK ) {
@@ -1018,7 +1027,7 @@ void draw() {
     }
 #endif
 
-    const char *text = armed == SWAP ? "SWAP: SWIPE OR TAP" :
+    const char *text = armed == ALT ? "ALT USE: SWIPE OR TAP" :
         armed == ATTACK ? "ATTACK: TAP YOUR TARGET" :
         ( debug || labelTime == noticeTime ) &&
         game_getCurrentTime() - labelTime < LABEL_SECONDS ? label : "";

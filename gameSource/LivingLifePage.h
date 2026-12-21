@@ -644,7 +644,7 @@ class LivingLifePage : public GamePage, public ActionListener {
 									 const char *inSpeech );
 		void hetuwClickMove( float x, float y );
 		// YummyLife: what TouchControls needs to play with gestures
-		void touchClick( float inX, float inY, bool inAttack=false );
+		void touchClick( float inX, float inY, bool inAttack=false, bool inRight=false );
 		void touchHover( float inX, float inY );
 		void touchEndHover();
 		void touchStop();
