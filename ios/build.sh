@@ -9,6 +9,11 @@ set -e
 #                       your Apple ID
 #   ./build.sh rel      the same, as YummyLife_ios.ipa in relbuild/
 #                       (PREVIEW_BUILD=true for a preview)
+#   ./build.sh sign     signs it with your team, for your own registered phones
+#   ./build.sh install  signs it, then installs and starts it on your phone
+#                       (both also take rel, e.g. ./build.sh rel install)
+#   ./build.sh store    signs it for the App Store and uploads it to App Store
+#                       Connect, ready to submit there
 #   ./build.sh xcode    makes the Xcode project and opens it, to pick a team and
 #                       run it on a plugged in iPhone
 #   ./build.sh sim      builds for the Simulator, then installs and starts it
@@ -17,18 +22,51 @@ set -e
 #                                                     ~/yl-ios-sim for sim
 #   YL_IOS_SIM   the Simulator to use, e.g. "iPhone 17"  default: the one
 #                running, else the first iPhone
+#   YL_IOS_TEAM  the team to sign with, e.g. AB12CD34EF   default: the team
+#                of the first Apple Development certificate in the keychain
+#   YL_IOS_DEVICE  the phone to install on, by name or id  default: the first
+#                  paired iPhone
+#   YL_ASC_KEY_ID, YL_ASC_ISSUER_ID   the App Store Connect API key, for store
+#   YL_ASC_KEY   its .p8 file   default: ~/.appstoreconnect/private_keys/AuthKey_<id>.p8
 
 xcode=false
 release=false
+sign=false
+install=false
+store=false
 sdk=iphoneos
-case "${1:-}" in
-  "") ;;
-  rel|release) release=true ;;
-  xcode) xcode=true ;;
-  sim) sdk=iphonesimulator ;;
-  *) echo "usage: ./build.sh [rel|xcode|sim]" >&2; exit 1 ;;
-esac
+for arg in "$@"; do
+  case "$arg" in
+    rel|release) release=true ;;
+    sign) sign=true ;;
+    install) sign=true; install=true ;;
+    store) sign=true; store=true ;;
+    xcode) xcode=true ;;
+    sim) sdk=iphonesimulator ;;
+    *) echo "usage: ./build.sh [rel] [sign|install] | store | xcode | sim" >&2; exit 1 ;;
+  esac
+done
 [ "$(uname -s)" = Darwin ] || { echo "iOS apps only build on a Mac" >&2; exit 1; }
+
+build_number=
+if $store; then
+  : "${YL_ASC_KEY_ID:?set YL_ASC_KEY_ID and YL_ASC_ISSUER_ID to your App Store Connect API key}"
+  : "${YL_ASC_ISSUER_ID:?set YL_ASC_ISSUER_ID to the issuer of your App Store Connect API key}"
+  asc_key="${YL_ASC_KEY:-$HOME/.appstoreconnect/private_keys/AuthKey_$YL_ASC_KEY_ID.p8}"
+  [ -f "$asc_key" ] || { echo "No API key at $asc_key" >&2; exit 1; }
+  build_number=$(date -u +%y%m%d.%H%M)
+fi
+
+team="${YL_IOS_TEAM:-}"
+if $sign && [ -z "$team" ]; then
+  team=$(security find-certificate -c "Apple Development" -p 2>/dev/null \
+    | openssl x509 -noout -subject 2>/dev/null | grep -oE 'OU ?= ?[A-Z0-9]{10}' | grep -oE '[A-Z0-9]{10}$' || true)
+  if [ -z "$team" ]; then
+    echo "No team to sign with. Add your Apple ID in Xcode > Settings > Accounts, then" >&2
+    echo "run ./build.sh xcode and pick it under Signing & Capabilities, or set YL_IOS_TEAM" >&2
+    exit 1
+  fi
+fi
 
 # the Simulator needs its own builds of everything
 default_dir="$HOME/yl-ios"
@@ -99,18 +137,51 @@ preview=OFF
 cmake -S "$here/.." -B "$YL_IOS_DIR/build" -G Xcode \
   -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$sdk -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$ios_min \
   -DYL_IOS_DIR="$YL_IOS_DIR" -DSDL3_DIR="$YL_IOS_DIR/sdl3/lib/cmake/SDL3" \
-  -DPREVIEW_BUILD=$preview
+  -DPREVIEW_BUILD=$preview -DYL_IOS_TEAM="$team" -DYL_IOS_BUILD_NUMBER="$build_number" \
+  -DCMAKE_XCODE_GENERATE_SCHEME=ON
 
 if $xcode; then
   open "$YL_IOS_DIR/build/YummyLife.xcodeproj"
   exit 0
 fi
 
-# Debug, like Android: the game needs -O0 and keeps its asserts
-cmake --build "$YL_IOS_DIR/build" --config Debug --target YummyLife_ios -- \
-  -sdk $sdk CODE_SIGNING_ALLOWED=NO
+if $store; then
+  auth=(-allowProvisioningUpdates -authenticationKeyPath "$asc_key"
+    -authenticationKeyID "$YL_ASC_KEY_ID" -authenticationKeyIssuerID "$YL_ASC_ISSUER_ID")
+  archive="$YL_IOS_DIR/YummyLife.xcarchive"
+  rm -rf "$archive" "$YL_IOS_DIR/export"
+  # Debug for the same reason as below
+  xcodebuild archive -project "$YL_IOS_DIR/build/YummyLife.xcodeproj" -scheme YummyLife_ios \
+    -configuration Debug -destination generic/platform=iOS -archivePath "$archive" "${auth[@]}"
+  cat > "$YL_IOS_DIR/ExportOptions.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>method</key><string>app-store-connect</string>
+	<key>destination</key><string>upload</string>
+	<key>teamID</key><string>$team</string>
+	<key>signingStyle</key><string>automatic</string>
+	<key>manageAppVersionAndBuildNumber</key><false/>
+</dict>
+</plist>
+EOF
+  xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$YL_IOS_DIR/ExportOptions.plist" \
+    -exportPath "$YL_IOS_DIR/export" "${auth[@]}"
+  echo "Uploaded build $build_number. Once App Store Connect has processed it, pick it there and submit"
+  exit 0
+fi
+
+signing=CODE_SIGNING_ALLOWED=NO
+$sign && signing="-allowProvisioningUpdates -allowProvisioningDeviceRegistration"
 
 app="$YL_IOS_DIR/build/Debug-$sdk/YummyLife.app"
+# store leaves a link here to its archive's copy, which a plain build can't replace
+[ -L "$app" ] && rm "$app"
+
+# Debug, like Android: the game needs -O0 and keeps its asserts
+cmake --build "$YL_IOS_DIR/build" --config Debug --target YummyLife_ios -- \
+  -sdk $sdk $signing
 
 if [ $sdk = iphonesimulator ]; then
   sim="${YL_IOS_SIM:-$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -1)}"
@@ -126,9 +197,26 @@ if $release; then
 else
   out=devbuild/YummyLife_dev_ios.ipa
 fi
+$sign && out="${out%.ipa}_signed.ipa"
 mkdir -p "$here/../$(dirname $out)"
 rm -rf "$YL_IOS_DIR/Payload" "$here/../$out"
 mkdir "$YL_IOS_DIR/Payload"
 cp -R "$app" "$YL_IOS_DIR/Payload/"
 (cd "$YL_IOS_DIR" && zip -qry "$here/../$out" Payload)
 echo "Built $out"
+
+if $install; then
+  xcrun devicectl list devices --json-output "$YL_IOS_DIR/devices.json" > /dev/null
+  phone="${YL_IOS_DEVICE:-$(python3 -c '
+import json, sys
+for d in json.load(open(sys.argv[1]))["result"]["devices"]:
+    p = d["properties"]
+    if p["hardware"].get("fidelity") != "simulated" and p["hardware"].get("osPlatform") == "iOS" \
+            and p["connection"].get("pairingState") == "paired":
+        print(d["identifier"]); break
+' "$YL_IOS_DIR/devices.json")}"
+  [ -n "$phone" ] || { echo "No paired iPhone found: pair it in Xcode > Window > Devices and Simulators" >&2; exit 1; }
+  xcrun devicectl device install app --device "$phone" "$app"
+  xcrun devicectl device process launch --device "$phone" com.yummylife.client \
+    || echo "Installed, but could not start it: unlock the phone and open it there"
+fi

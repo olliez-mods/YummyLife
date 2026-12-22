@@ -110,8 +110,9 @@ elseif(IOS)
 
     add_executable(YummyLife_ios MACOSX_BUNDLE ${CLIENT_SOURCE_FILES} ${MINORGEMS_SOURCE_FILES}
         android/compat/sdl12.cpp gameSource/GamePickerPage.cpp gameSource/dataSync.cpp
-        gameSource/downloadProcessAndroid.cpp ios/iosApp.mm ios/Assets.xcassets)
-    set_source_files_properties(ios/Assets.xcassets PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+        gameSource/downloadProcessAndroid.cpp ios/iosApp.mm ios/Assets.xcassets ios/PrivacyInfo.xcprivacy)
+    set_source_files_properties(ios/Assets.xcassets ios/PrivacyInfo.xcprivacy
+        PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_compile_options(YummyLife_ios PRIVATE ${CLIENT_COMPILE_OPTIONS}
         -w -fsigned-char -Wno-c++11-narrowing)
     set_source_files_properties(ios/iosApp.mm PROPERTIES COMPILE_FLAGS -fobjc-arc)
@@ -124,7 +125,19 @@ elseif(IOS)
         MACOSX_BUNDLE_BUNDLE_VERSION "${YUMMYLIFE_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${YUMMYLIFE_VERSION}"
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
-        XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon)
+        XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon
+        # signing reads the id from here, and an archive needs somewhere to put the app
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.yummylife.client
+        XCODE_ATTRIBUTE_INSTALL_PATH "$(LOCAL_APPS_DIR)"
+        XCODE_ATTRIBUTE_SKIP_INSTALL NO)
+    if(YL_IOS_BUILD_NUMBER)
+        set_target_properties(YummyLife_ios PROPERTIES MACOSX_BUNDLE_BUNDLE_VERSION "${YL_IOS_BUILD_NUMBER}")
+    endif()
+    if(YL_IOS_TEAM)
+        set_target_properties(YummyLife_ios PROPERTIES
+            XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${YL_IOS_TEAM}"
+            XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic)
+    endif()
 
     find_package(SDL3 REQUIRED CONFIG)
     target_link_libraries(YummyLife_ios SDL3::SDL3 z
