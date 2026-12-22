@@ -1,4 +1,5 @@
 #include "YumSettingsPage.h"
+#include "touchControls.h"
 
 #include <algorithm>
 
@@ -38,11 +39,15 @@ YumSettingsPage::YumSettingsPage()
           mFilterField( mainFont, 330, 312, 16, false, "FILTER", NULL, NULL ),
           mExitButton( mainFont, -500, -300, "EXIT" ),
           mSaveButton( mainFont, 400, -300, "SAVE + RESTART" ),
-          mResetButton( mainFont, -180, -300, "REVERT" ) {
+          mResetButton( mainFont, -180, -300, "REVERT" ),
+          mTouchHelpButton( mainFont, 50, -300, "TOUCH HELP" ) {
 
     setButtonStyle( &mExitButton );
     setButtonStyle( &mSaveButton );
     setButtonStyle( &mResetButton );
+    setButtonStyle( &mTouchHelpButton );
+    addComponent( &mTouchHelpButton );
+    mTouchHelpButton.addActionListener( this );
 
     addComponent( &mExitButton );
     addComponent( &mSaveButton );
@@ -261,6 +266,9 @@ void YumSettingsPage::applyAll() {
 
 void YumSettingsPage::makeActive( char inFresh ) {
     sActivePage = this;
+    // back from the touch help, its signal would send us straight there again
+    clearSignal();
+    mTouchHelpButton.setVisible( TouchControls::enabled );
 
     if( !inFresh ) return;
 
@@ -339,6 +347,9 @@ void YumSettingsPage::actionPerformed( GUIComponent *inTarget ) {
         }
     else if( inTarget == &mExitButton ) {
         setSignal( "back" );
+        }
+    else if( inTarget == &mTouchHelpButton ) {
+        setSignal( "touchHelp" );
         }
     else if( inTarget == &mResetButton ) {
         cancelEdit();

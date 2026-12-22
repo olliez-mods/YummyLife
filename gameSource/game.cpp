@@ -127,6 +127,7 @@ CustomRandomSource randSource( 34957197 );
 #include "PollPage.h"
 #include "GeneticHistoryPage.h"
 #include "ServicesPage.h"
+#include "TouchHelpPage.h"
 #include "AHAPResultPage.h"
 #include "AHAPSettingsPage.h"
 //#include "TestPage.h"
@@ -205,6 +206,8 @@ TwinPage *twinPage;
 PollPage *pollPage;
 GeneticHistoryPage *geneticHistoryPage;
 ServicesPage *servicesPage;
+TouchHelpPage *touchHelpPage;
+static GamePage *touchHelpReturnPage = NULL;
 AHAPResultPage *ahapResultsPage;
 AHAPSettingsPage *ahapSettingsPage;
 //TestPage *testPage = NULL;
@@ -958,6 +961,7 @@ void initFrameDrawer( int inWidth, int inHeight, int inTargetFrameRate,
     geneticHistoryPage = new GeneticHistoryPage();
     
     servicesPage = new ServicesPage();
+    touchHelpPage = new TouchHelpPage();
     
     ahapResultsPage = new AHAPResultPage();
     
@@ -1063,6 +1067,7 @@ void freeFrameDrawer() {
     delete pollPage;
     delete geneticHistoryPage;
     delete servicesPage;
+    delete touchHelpPage;
     delete ahapResultsPage;
     delete ahapSettingsPage;
 
@@ -2515,6 +2520,11 @@ currentGamePage->base_makeActive( true );
                 currentGamePage = existingAccountPage;
                 currentGamePage->base_makeActive( true );
                 }
+            else if( settingsPage->checkSignal( "touchHelp" ) ) {
+                touchHelpReturnPage = settingsPage;
+                currentGamePage = touchHelpPage;
+                currentGamePage->base_makeActive( true );
+                }
             else if( settingsPage->checkSignal( "relaunchFailed" ) ) {
                 currentGamePage = finalMessagePage;
                         
@@ -2528,6 +2538,11 @@ currentGamePage->base_makeActive( true );
             if( yumSettingsPage->checkSignal( "back" ) ) {
                 existingAccountPage->setStatus( NULL, false );
                 currentGamePage = existingAccountPage;
+                currentGamePage->base_makeActive( true );
+                }
+            else if( yumSettingsPage->checkSignal( "touchHelp" ) ) {
+                touchHelpReturnPage = yumSettingsPage;
+                currentGamePage = touchHelpPage;
                 currentGamePage->base_makeActive( true );
                 }
             else if( yumSettingsPage->checkSignal( "relaunchFailed" ) ) {
@@ -2580,6 +2595,13 @@ currentGamePage->base_makeActive( true );
                 }
             else if ( twinPage->checkSignal( "tutorial2" ) ) {
                 startTutorial( 2, false );
+                }
+            }
+        else if( currentGamePage == touchHelpPage ) {
+            if( touchHelpPage->checkSignal( "back" ) ) {
+                currentGamePage = touchHelpReturnPage;
+                // not fresh: the config page keeps unsaved edits
+                currentGamePage->base_makeActive( false );
                 }
             }
         else if( currentGamePage == servicesPage ) {

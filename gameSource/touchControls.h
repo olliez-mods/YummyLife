@@ -28,6 +28,11 @@ namespace TouchControls {
     void step();
     void draw();
     void reset();
+
+    // the help on a page of its own, which brings its own close button there
+    void drawHelpPage();
+    // top right, clear of the home bar and the camera cutout
+    const double HELP_CLOSE_X = 520, HELP_CLOSE_Y = 300, HELP_CLOSE_W = 180, HELP_CLOSE_H = 70;
 }
 
 #endif

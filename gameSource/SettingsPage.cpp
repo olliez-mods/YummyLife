@@ -1,4 +1,5 @@
 #include "SettingsPage.h"
+#include "touchControls.h"
 
 
 #include "minorGems/game/game.h"
@@ -47,6 +48,7 @@ SettingsPage::SettingsPage()
           mRedetectButton( mainFont, 173, 249, translate( "redetectButton" ) ),
           mDeleteCacheButton( mainFont, -495, 30, translateWithDefault( "deleteCacheButton", "Delete Cache" ) ),
           mGenerateCredsButton( mainFont, -476, 110, translateWithDefault( "yummyLifeGenerateCredsButton", "Generate Creds" ) ),
+          mTouchHelpButton( mainFont, -530, 300, "Touch Help" ),
           mVsyncBox( 0, 208, 4 ),
           mFullscreenBox( 0, 128, 4 ),
           mBorderlessBox( 0, 168, 4 ),
@@ -104,6 +106,9 @@ SettingsPage::SettingsPage()
     setButtonStyle( &mCopyButton );
     setButtonStyle( &mPasteButton );
     setButtonStyle( &mFilterSpritesBox );
+    setButtonStyle( &mTouchHelpButton );
+    addComponent( &mTouchHelpButton );
+    mTouchHelpButton.addActionListener( this );
 
     addComponent( &mBackButton );
     mBackButton.addActionListener( this );
@@ -720,6 +725,9 @@ void SettingsPage::actionPerformed( GUIComponent *inTarget ) {
     else if( inTarget == &mFilterSpritesBox ) {
         HetuwMod::filterSprites = mFilterSpritesBox.getToggled();
         }
+    else if( inTarget == &mTouchHelpButton ) {
+        setSignal( "touchHelp" );
+        }
     
     
     }
@@ -845,6 +853,9 @@ void SettingsPage::step() {
 
 
 void SettingsPage::makeActive( char inFresh ) {
+    // back from the touch help, its signal would send us straight there again
+    clearSignal();
+    mTouchHelpButton.setVisible( TouchControls::enabled );
     if( inFresh ) {        
         setSoundLoudness( 1.0 );
         resumePlayingSoundSprites();

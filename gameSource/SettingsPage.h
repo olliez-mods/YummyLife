@@ -50,6 +50,7 @@ class SettingsPage : public GamePage, public ActionListener {
         // YummyLife
         TextButton mDeleteCacheButton;
         TextButton mGenerateCredsButton;
+        TextButton mTouchHelpButton;
 
         CheckboxButton mVsyncBox;
         CheckboxButton mFullscreenBox;

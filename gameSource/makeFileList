@@ -82,6 +82,7 @@ PollPage.cpp \
 fitnessScore.cpp \
 GeneticHistoryPage.cpp \
 ServicesPage.cpp \
+TouchHelpPage.cpp \
 photoCache.cpp \
 exporter.cpp \
 importer.cpp \

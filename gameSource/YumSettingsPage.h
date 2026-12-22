@@ -69,6 +69,7 @@ class YumSettingsPage : public GamePage, public ActionListener {
         TextButton mExitButton;
         TextButton mSaveButton;
         TextButton mResetButton;
+        TextButton mTouchHelpButton;
 
         void rebuildRows();
         void scrollBy( int inLines );

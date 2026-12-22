@@ -127,8 +127,10 @@ static void openWindow() {
     SDL_GL_SetAttribute( SDL_GL_STENCIL_SIZE, 8 );
     SDL_GL_SetAttribute( SDL_GL_DEPTH_SIZE, 16 );
 
+    // without high density iOS draws at a third of the screen's pixels and
+    // blows that up; Android has the full pixels either way
     window = SDL_CreateWindow( "YummyLife", 1280, 720,
-                               SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN );
+                               SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY );
     if( window == NULL ) {
         SDL_Log( "No window: %s", SDL_GetError() );
         return;
@@ -297,7 +299,7 @@ bool androidNextTouch( AndroidTouch *outTouch ) {
     if( touches.empty() ) return false;
     SDL_TouchFingerEvent t = touches.front();
     int w = 0, h = 0;
-    SDL_GetWindowSize( window, &w, &h );
+    SDL_GetWindowSizeInPixels( window, &w, &h );
 
     outTouch->type = t.type == SDL_EVENT_FINGER_DOWN ? AndroidTouch::DOWN :
         t.type == SDL_EVENT_FINGER_MOTION ? AndroidTouch::MOVE :
@@ -372,8 +374,8 @@ int SDL12_PollEvent( SDL12_Event *outEvent ) {
             case SDL_EVENT_MOUSE_MOTION:
                 out.type = SDL12_MOUSEMOTION;
                 out.motion.state = mapButtons( e.motion.state );
-                out.motion.x = (int)e.motion.x;
-                out.motion.y = (int)e.motion.y;
+                out.motion.x = (int)( e.motion.x * SDL_GetWindowPixelDensity( window ) );
+                out.motion.y = (int)( e.motion.y * SDL_GetWindowPixelDensity( window ) );
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -382,8 +384,8 @@ int SDL12_PollEvent( SDL12_Event *outEvent ) {
                 out.type = e.button.down ? SDL12_MOUSEBUTTONDOWN : SDL12_MOUSEBUTTONUP;
                 out.button.button = e.button.button;
                 out.button.state = e.button.down ? 1 : 0;
-                out.button.x = (int)e.button.x;
-                out.button.y = (int)e.button.y;
+                out.button.x = (int)( e.button.x * SDL_GetWindowPixelDensity( window ) );
+                out.button.y = (int)( e.button.y * SDL_GetWindowPixelDensity( window ) );
                 break;
             case SDL_EVENT_MOUSE_WHEEL:
                 if( e.wheel.y == 0 ) continue;
@@ -391,8 +393,8 @@ int SDL12_PollEvent( SDL12_Event *outEvent ) {
                 out.type = SDL12_MOUSEBUTTONDOWN;
                 out.button.button = e.wheel.y > 0 ? 4 : 5;
                 out.button.state = 1;
-                out.button.x = (int)e.wheel.mouse_x;
-                out.button.y = (int)e.wheel.mouse_y;
+                out.button.x = (int)( e.wheel.mouse_x * SDL_GetWindowPixelDensity( window ) );
+                out.button.y = (int)( e.wheel.mouse_y * SDL_GetWindowPixelDensity( window ) );
                 queued = out;
                 queued.type = SDL12_MOUSEBUTTONUP;
                 queued.button.state = 0;
@@ -601,7 +603,8 @@ void androidShowKeyboard( bool inShow, bool inForKeys ) {
     SDL_PropertiesID props = SDL_CreateProperties();
     // a capital letter would be shift and that key
     SDL_SetNumberProperty( props, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER, SDL_CAPITALIZE_NONE );
-    if( inForKeys ) SDL_SetBooleanProperty( props, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false );
+    // autocorrect swaps in whole words, which the game only sees as more typing
+    SDL_SetBooleanProperty( props, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false );
     SDL_StartTextInputWithProperties( window, props );
     SDL_DestroyProperties( props );
 }

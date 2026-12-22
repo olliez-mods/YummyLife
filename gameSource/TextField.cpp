@@ -19,6 +19,11 @@
 // start:  none focused
 TextField *TextField::sFocusedTextField = NULL;
 
+#ifdef MOBILE
+// the keyboard comes up for a tap, not when a page focuses a field itself
+static bool focusFromTap = false;
+#endif
+
 extern double frameRateFactor;
 
 int TextField::sDeleteFirstDelaySteps = 30 / frameRateFactor;
@@ -602,6 +607,15 @@ void TextField::pointerUp( float inX, float inY ) {
     if( mIgnoreMouse ) {
         return;
         }
+
+#ifdef MOBILE
+    // iOS keyboards have no key to close them: a tap elsewhere does
+    bool inside = inX > - mWide / 2 && inX < + mWide / 2 &&
+        inY > - mHigh / 2 && inY < + mHigh / 2;
+    if( ! inside && mFocused && androidKeyboardIsShown() ) {
+        androidShowKeyboard( false );
+        }
+#endif
     
     if( inX > - mWide / 2 &&
         inX < + mWide / 2 &&
@@ -610,7 +624,13 @@ void TextField::pointerUp( float inX, float inY ) {
 
         char wasHidden = mContentsHidden;
 
+#ifdef MOBILE
+        focusFromTap = true;
+#endif
         focus();
+#ifdef MOBILE
+        focusFromTap = false;
+#endif
 
         if( wasHidden ) {
             // don't adjust cursor from where it was
@@ -1188,6 +1208,11 @@ void TextField::setIgnoredKey( unsigned char inASCII ) {
     }
 
 void TextField::focus() {
+
+#ifdef MOBILE
+    // moving on to the next field keeps the keyboard up
+    bool keyboardWasUp = sFocusedTextField != NULL && androidKeyboardIsShown();
+#endif
     
     if( sFocusedTextField != NULL && sFocusedTextField != this ) {
         // unfocus last focused
@@ -1200,7 +1225,8 @@ void TextField::focus() {
     mContentsHidden = false;
 
 #ifdef MOBILE
-    androidShowKeyboard( true );
+    // a field that can't be tapped, like the game's chat, only gets focus on purpose
+    if( focusFromTap || keyboardWasUp || mIgnoreMouse ) androidShowKeyboard( true );
 #endif
     }
 

@@ -24,12 +24,14 @@
 #include "minorGems/game/game.h"
 #include "minorGems/game/gameGraphics.h"
 #include "minorGems/game/drawUtils.h"
+#include "minorGems/game/Font.h"
 
 #ifdef MOBILE
 #include "android/compat/androidApp.h"
 #endif
 
 extern doublePair lastScreenViewCenter;
+extern Font *handwritingFont;
 
 namespace TouchControls {
 
@@ -91,6 +93,7 @@ static Armed armed = NOTHING;
 static double armedTime = 0;
 
 static bool helpShown = false;
+static bool overHelpClose( double inX, double inY );
 
 static bool mouseIsOurs = false;
 static std::set<int> freePresses;
@@ -843,10 +846,10 @@ void step() {
     readFingers();
     recognizer.step( now );
     if( helpShown ) {
-        if( ! recognizer.take().empty() ) {
-            helpShown = false;
-            recognizer.reset();
+        for( const Gesture &g : recognizer.take() ) {
+            if( g.type == GestureRecognizer::TAP && overHelpClose( g.x, g.y ) ) helpShown = false;
         }
+        if( ! helpShown ) recognizer.reset();
         return;
     }
     runGestures();
@@ -915,25 +918,40 @@ static void drawTileBorder( double inTileX, double inTileY, double inWidth ) {
 }
 
 
-static void drawHelpText( const char *inText, double inX, double inY, double inMaxWidth,
-                          double inSize = 1 ) {
-    LivingLifePage *page = HetuwMod::livingLifePage;
-    double scale = HetuwMod::zoomScale * inSize;
-    double width = page->hetuwMeasureScaledHandwritingFont( inText, scale );
-    if( width > inMaxWidth * HetuwMod::zoomScale ) scale *= inMaxWidth * HetuwMod::zoomScale / width;
-    page->hetuwDrawScaledHandwritingFont( inText, toWorld( inX, inY ), scale, alignCenter );
+// the help is drawn in the game and on its own page, so where it goes is set here
+static doublePair helpCenter = { 0, 0 };
+static double helpScale = 1, helpHalfW = 640, helpHalfH = 360;
+
+static doublePair helpPos( double inX, double inY ) {
+    return { inX * helpScale + helpCenter.x, inY * helpScale + helpCenter.y };
 }
 
 
-static void drawHelp() {
-    double scale = HetuwMod::zoomScale;
-    setDrawColor( 0, 0, 0, 0.96 );
-    drawRect( toWorld( 0, 0 ), halfWidth() * scale, halfHeight() * scale );
-    setDrawColor( 1, 1, 1, 0.3 );
-    drawRect( toWorld( 0, 95 ), 2 * scale, 135 * scale );
+static void drawHelpText( const char *inText, double inX, double inY, double inMaxWidth,
+                          double inSize = 1 ) {
+    double base = handwritingFont->hetuwGetScaleFactor();
+    double scale = helpScale * inSize;
+    handwritingFont->hetuwSetScaleFactor( base * scale );
+    double width = handwritingFont->measureString( inText );
+    if( width > inMaxWidth * helpScale ) {
+        handwritingFont->hetuwSetScaleFactor( base * scale * inMaxWidth * helpScale / width );
+    }
+    handwritingFont->drawString( inText, helpPos( inX, inY ), alignCenter );
+    handwritingFont->hetuwSetScaleFactor( base );
+}
 
-    double column = std::min( 330.0, halfWidth() / 2 );
-    double width = std::min( 600.0, halfWidth() - 40 );
+
+static void drawHelp( bool inBackground ) {
+    double scale = helpScale;
+    if( inBackground ) {
+        setDrawColor( 0, 0, 0, 0.96 );
+        drawRect( helpPos( 0, 0 ), helpHalfW * scale, helpHalfH * scale );
+    }
+    setDrawColor( 1, 1, 1, 0.3 );
+    drawRect( helpPos( 0, 95 ), 2 * scale, 135 * scale );
+
+    double column = std::min( 330.0, helpHalfW / 2 );
+    double width = std::min( 600.0, helpHalfW - 40 );
     setDrawColor( 1, 1, 1, 1 );
     drawHelpText( "TOUCH CONTROLS", 0, 300, 600, 1.4 );
 
@@ -957,11 +975,39 @@ static void drawHelp() {
         "LIFT THE LEFT TO WALK THERE, THE RIGHT TO USE IT",
         "MENU: HOLD ONE THUMB STILL, TAP THE BUTTONS WITH THE OTHER",
         "ZOOM: BOTH THUMBS DOWN TOGETHER, QUICKLY PINCH IN OR SPREAD OUT" };
-    double wide = std::min( 1100.0, 2 * halfWidth() - 60 );
+    double wide = std::min( 1100.0, 2 * helpHalfW - 60 );
     for( int i = 0; i < 4; i++ ) drawHelpText( both[i], 0, -60 - i * 45 - ( i / 2 ) * 15, wide );
 
     setDrawColor( 1, 0.85, 0.3, 1 );
-    drawHelpText( "TAP TO CLOSE.  MENU, MORE, TOUCH HELP SHOWS IT AGAIN", 0, -300, wide, 0.9 );
+    drawHelpText( "IN A GAME: MENU, MORE, TOUCH HELP SHOWS IT AGAIN. ALSO IN SETTINGS",
+                  0, -255, wide, 0.9 );
+}
+
+
+// a button, not any tap, so a stray touch can't close it before it was read
+static bool overHelpClose( double inX, double inY ) {
+    return fabs( inX - HELP_CLOSE_X ) < HELP_CLOSE_W / 2 + 20 &&
+        fabs( inY - HELP_CLOSE_Y ) < HELP_CLOSE_H / 2 + 20;
+}
+
+
+static void drawHelpClose() {
+    doublePair p = helpPos( HELP_CLOSE_X, HELP_CLOSE_Y );
+    setDrawColor( 1, 1, 1, 0.9 );
+    drawRect( p, HELP_CLOSE_W / 2 * helpScale, HELP_CLOSE_H / 2 * helpScale );
+    setDrawColor( 0, 0, 0, 1 );
+    drawRect( p, ( HELP_CLOSE_W / 2 - 3 ) * helpScale, ( HELP_CLOSE_H / 2 - 3 ) * helpScale );
+    setDrawColor( 1, 1, 1, 1 );
+    drawHelpText( "CLOSE", HELP_CLOSE_X, HELP_CLOSE_Y - 8, HELP_CLOSE_W - 20, 1.1 );
+}
+
+
+void drawHelpPage() {
+    helpCenter = { 0, 0 };
+    helpScale = 1;
+    helpHalfW = 640;
+    helpHalfH = 360;
+    drawHelp( false );
 }
 
 
@@ -970,7 +1016,12 @@ void draw() {
 
     double scale = HetuwMod::zoomScale;
     if( helpShown ) {
-        drawHelp();
+        helpCenter = lastScreenViewCenter;
+        helpScale = scale;
+        helpHalfW = halfWidth();
+        helpHalfH = halfHeight();
+        drawHelp( true );
+        drawHelpClose();
         return;
     }
 

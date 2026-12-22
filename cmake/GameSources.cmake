@@ -90,6 +90,7 @@ set(CLIENT_SOURCE_FILES
     gameSource/fitnessScore.cpp
     gameSource/GeneticHistoryPage.cpp
     gameSource/ServicesPage.cpp
+    gameSource/TouchHelpPage.cpp
     gameSource/photoCache.cpp
     gameSource/exporter.cpp
     gameSource/importer.cpp
