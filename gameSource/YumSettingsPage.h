@@ -36,6 +36,8 @@ class YumSettingsPage : public GamePage, public ActionListener {
         virtual void makeNotActive();
 
         virtual void pointerDown( float inX, float inY );
+        virtual void pointerDrag( float inX, float inY );
+        virtual void pointerUp( float inX, float inY );
         virtual void pointerMove( float inX, float inY );
         virtual void keyDown( unsigned char inASCII );
         virtual void specialKeyDown( int inKeyCode );
@@ -61,6 +63,12 @@ class YumSettingsPage : public GamePage, public ActionListener {
         std::string mError;       // complaint about the row being edited
         int mEditingRow;          // -1 when nothing is being edited
         int mScroll;              // index of the top visible row
+
+        // phones scroll by dragging the list, so a press only counts on release
+        bool mPressed = false, mDragging = false;
+        float mDragStartY = 0;
+        int mDragStartScroll = 0;
+        void tapAt( float inX, float inY );
         int mHoverRow;
 
         TextField mValueField;

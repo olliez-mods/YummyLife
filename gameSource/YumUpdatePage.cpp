@@ -408,6 +408,20 @@ void YumUpdatePage::scrollBy( double inAmount ) {
     }
 
 
+void YumUpdatePage::pointerDown( float inX, float inY ) {
+    mLastDragY = inY;
+    }
+
+
+void YumUpdatePage::pointerDrag( float inX, float inY ) {
+#ifdef MOBILE
+    // the notes follow the finger
+    scrollBy( inY - mLastDragY );
+#endif
+    mLastDragY = inY;
+    }
+
+
 bool YumUpdatePage::handleScroll( int inDir ) {
     // nothing in game.cpp calls base_makeNotActive, so ask who is actually on
     // screen rather than trusting a flag

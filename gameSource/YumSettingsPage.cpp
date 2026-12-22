@@ -1,5 +1,8 @@
 #include "YumSettingsPage.h"
 #include "touchControls.h"
+#ifdef MOBILE
+#include "android/compat/androidApp.h"
+#endif
 
 #include <algorithm>
 
@@ -297,6 +300,44 @@ void YumSettingsPage::step() {
 
 
 void YumSettingsPage::pointerDown( float inX, float inY ) {
+#ifdef MOBILE
+    int row = rowAtY( inY );
+    if( mEditingRow >= 0 && row == mEditingRow && inX > sValueX ) return;
+    mPressed = true;
+    mDragging = false;
+    mDragStartY = inY;
+    mDragStartScroll = mScroll;
+#else
+    tapAt( inX, inY );
+#endif
+    }
+
+
+void YumSettingsPage::pointerDrag( float inX, float inY ) {
+    if( !mPressed ) return;
+    if( !mDragging && fabs( inY - mDragStartY ) > sRowHeight / 2 ) {
+        // the editor would stay put while its row scrolls away
+        if( mEditingRow >= 0 && !commitEdit() ) {
+            mPressed = false;
+            return;
+            }
+        mDragging = true;
+        }
+    if( mDragging ) {
+        mScroll = mDragStartScroll;
+        scrollBy( (int)lrint( ( inY - mDragStartY ) / sRowHeight ) );
+        }
+    }
+
+
+void YumSettingsPage::pointerUp( float inX, float inY ) {
+    if( !mPressed ) return;
+    mPressed = false;
+    if( !mDragging ) tapAt( inX, inY );
+    }
+
+
+void YumSettingsPage::tapAt( float inX, float inY ) {
     int row = rowAtY( inY );
 
     // a click inside the open editor belongs to the text field
@@ -310,6 +351,10 @@ void YumSettingsPage::pointerDown( float inX, float inY ) {
 
     if( row >= 0 && !mRows[row].isHeader ) {
         beginEdit( row );
+#ifdef MOBILE
+        // the field was focused by us, not tapped, so ask for the keyboard
+        androidShowKeyboard( true );
+#endif
         }
     }
 

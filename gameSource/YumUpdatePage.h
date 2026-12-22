@@ -37,6 +37,9 @@ class YumUpdatePage : public GamePage, public ActionListener {
 
         // the mouse wheel never reaches a GamePage, so HetuwMod hands it over
         // while this page is the one on screen
+        virtual void pointerDown( float inX, float inY );
+        virtual void pointerDrag( float inX, float inY );
+
         static bool handleScroll( int inDir );
 
     protected:
@@ -81,6 +84,8 @@ class YumUpdatePage : public GamePage, public ActionListener {
 
         void scrollBy( double inAmount );
         double maxScroll();
+
+        float mLastDragY = 0;     // phones scroll the notes by dragging
 
         bool isBusy();
         void updateButtons();

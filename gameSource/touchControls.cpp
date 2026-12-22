@@ -266,6 +266,7 @@ struct Button {
 
 static const int ROWS = 8;
 static const int BUTTONS_PER_PAGE = ROWS * 2;
+static const double EDGE_SHARE = 0.04;   // of the screen's height, along the bottom
 static const double BUTTON_W = 150;
 static const double BUTTON_H = 70;
 static const double BUTTON_GAP = 6;
@@ -730,12 +731,23 @@ static void fingerUp( int inFinger, doublePair inPos, double inTime ) {
 
 static void readFingers() {
 #ifdef MOBILE
+    // a swipe up from the bottom edge leaves the app, so it isn't ours
+    static std::set<int> edgeFingers;
     AndroidTouch t;
     while( androidNextTouch( &t ) ) {
         float x, y;
         screenToWorld( t.x, t.y, &x, &y );
         doublePair p = toScreen( x, y );
         double time = game_getCurrentTime() - t.secondsAgo;
+
+        if( t.type == AndroidTouch::DOWN && p.y < -halfHeight() * ( 1 - 2 * EDGE_SHARE ) ) {
+            edgeFingers.insert( t.finger );
+            continue;
+        }
+        if( edgeFingers.count( t.finger ) ) {
+            if( t.type != AndroidTouch::MOVE ) edgeFingers.erase( t.finger );
+            continue;
+        }
 
         if( t.type == AndroidTouch::DOWN ) {
             if( t.secondsAgo > 1 ) continue; // from behind the pause screen

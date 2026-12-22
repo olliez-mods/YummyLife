@@ -2434,6 +2434,11 @@ bool Phex::onMouseDown(float x, float y) {
 		if (buttons[k]->onMouseDown(x, y)) return true;
 	}
 	if (panelIdle) return false;
+#ifdef MOBILE
+	// new messages pile up under the player's thumbs, so while minimized
+	// they are only to read; PH opens the panel
+	if (isMinimized && !hasFocus) return false;
+#endif
 	onUpdateFocus(true);
 	return true;
 }
@@ -2445,6 +2450,9 @@ bool Phex::isPointOverPanel(float x, float y) {
 	for (Button *but : { &butPhex, &butVoice, &butPhexBar, &butVoiceBar }) {
 		if (but->visible && HetuwMod::pointIsInsideRec(but->rec, x, y)) return true;
 	}
+#ifdef MOBILE
+	if (isMinimized && !hasFocus) return false;
+#endif
 	return !panelIdle && HetuwMod::pointIsInsideRec(recBckgr, x, y);
 }
 
