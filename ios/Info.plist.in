@@ -43,6 +43,12 @@
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>For voice chat with other players.</string>
+	<!-- the game uses neither: SDL3 has camera and Bluetooth controller code,
+	     and App Store uploads are refused without these -->
+	<key>NSCameraUsageDescription</key>
+	<string>YummyLife does not use the camera.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>For Bluetooth game controllers.</string>
 	<!-- the game folders show in the Files app, for logs and settings -->
 	<key>UIFileSharingEnabled</key>
 	<true/>
