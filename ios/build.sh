@@ -150,9 +150,11 @@ if $store; then
     -authenticationKeyID "$YL_ASC_KEY_ID" -authenticationKeyIssuerID "$YL_ASC_ISSUER_ID")
   archive="$YL_IOS_DIR/YummyLife.xcarchive"
   rm -rf "$archive" "$YL_IOS_DIR/export"
-  # Debug for the same reason as below
+  # Debug for the same reason as below. Unsigned: the export signs it for the
+  # App Store, while signing here would want a development profile, which
+  # needs a registered device
   xcodebuild archive -project "$YL_IOS_DIR/build/YummyLife.xcodeproj" -scheme YummyLife_ios \
-    -configuration Debug -destination generic/platform=iOS -archivePath "$archive" "${auth[@]}"
+    -configuration Debug -destination generic/platform=iOS -archivePath "$archive" CODE_SIGNING_ALLOWED=NO
   cat > "$YL_IOS_DIR/ExportOptions.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -166,7 +168,8 @@ if $store; then
 </dict>
 </plist>
 EOF
-  xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$YL_IOS_DIR/ExportOptions.plist" \
+  # Apple's rsync, which the export runs, chokes on Homebrew's when that comes first
+  PATH="/usr/bin:$PATH" xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$YL_IOS_DIR/ExportOptions.plist" \
     -exportPath "$YL_IOS_DIR/export" "${auth[@]}"
   echo "Uploaded build $build_number. Once App Store Connect has processed it, pick it there and submit"
   exit 0
