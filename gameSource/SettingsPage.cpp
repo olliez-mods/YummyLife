@@ -143,6 +143,9 @@ SettingsPage::SettingsPage()
 
     addComponent( &mFilterSpritesBox );
     mFilterSpritesBox.addActionListener( this );
+#ifdef MOBILE
+    mFilterSpritesBox.setVisible( false );
+#endif
 
     addComponent( &mUseCustomServerBox );
     addComponent( &mCustomServerAddressField );
@@ -754,12 +757,14 @@ void SettingsPage::draw( doublePair inViewCenter,
     mainFont->drawString( translate( "useCustomServer" ), pos, alignRight );
 
 
-    pos = mFilterSpritesBox.getPosition();
+    if( mFilterSpritesBox.isVisible() ) {
+        pos = mFilterSpritesBox.getPosition();
 
-    pos.x -= 24;
-    pos.y -= 2;
+        pos.x -= 24;
+        pos.y -= 2;
 
-    mainFont->drawString( "FILTER SPRITE ID'S", pos, alignRight );
+        mainFont->drawString( "FILTER SPRITE ID'S", pos, alignRight );
+        }
     
 
     if( mBorderlessBox.isVisible() ) {

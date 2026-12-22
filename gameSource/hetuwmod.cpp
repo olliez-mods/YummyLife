@@ -942,6 +942,17 @@ void HetuwMod::onSettingsChanged() {
 
 	validateFilteredIDs(vFilteredSprites);
 	filterSprites = bFilterSprites;
+#ifdef MOBILE
+	// the app stores' age ratings rely on the body sprites always being hidden
+	// on phones, whatever the settings file says
+	static const vector<int> ohol2holBody = {592, 593, 594, 595, 596, 597, 598, 599, 600};
+	static const vector<int> ahapBody = {42, 43, 44, 45, 46, 71, 72, 73, 74, 1699};
+	filterSprites = true;
+	for (int id : isAHAP ? ahapBody : ohol2holBody) {
+		if (std::find(filteredSprites.begin(), filteredSprites.end(), id) == filteredSprites.end())
+			filteredSprites.push_back(id);
+	}
+#endif
 }
 
 void HetuwMod::initSettings() {
