@@ -29,6 +29,9 @@ namespace TouchControls {
     void draw();
     void reset();
 
+    // while it is, gestures are only practice
+    bool helpIsOpen();
+
     // the help on a page of its own, which brings its own close button there
     void drawHelpPage();
     // top right, clear of the home bar and the camera cutout

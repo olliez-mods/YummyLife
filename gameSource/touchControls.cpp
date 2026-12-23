@@ -93,6 +93,13 @@ static Armed armed = NOTHING;
 static double armedTime = 0;
 
 static bool helpShown = false;
+
+// what the help ticks off while it is open
+enum Practice { P_WALK, P_LET_GO, P_STEP, P_STOP, P_USE, P_USE_HERE, P_SPECIAL,
+                P_CURSOR_WALK, P_CURSOR_USE, P_MENU, P_ZOOM, PRACTICE_COUNT };
+static bool practiced[PRACTICE_COUNT];
+static bool practiceSteering = false;
+
 static bool overHelpClose( double inX, double inY );
 
 static bool mouseIsOurs = false;
@@ -294,10 +301,7 @@ static void changeGame() {
 }
 
 
-static void showHelp() {
-    helpShown = true;
-    menuShown = false;
-}
+static void showHelp();
 
 
 typedef HetuwMod H;
@@ -423,23 +427,31 @@ static doublePair buttonCenter( int inIndex ) {
 }
 
 
-static bool pressMenu( const Gesture &inGesture ) {
-    if( ! menuShown || inGesture.side != menuSide ) return false;
+// -1 if it isn't on the menu
+static int menuSlotAt( const Gesture &inGesture ) {
+    if( ! menuShown || inGesture.side != menuSide ) return -1;
 
     doublePair first = buttonCenter( 0 );
     double column = fabs( inGesture.x - first.x ) / ( BUTTON_W + BUTTON_GAP );
     if( fabs( inGesture.x ) > fabs( first.x ) ) column = 0;
     double row = ( first.y - inGesture.y ) / ( BUTTON_H + BUTTON_GAP );
-    if( column > 1.5 + MENU_MARGIN / BUTTON_W || row > ROWS - 0.5 + MENU_MARGIN / BUTTON_H ) return false;
+    if( column > 1.5 + MENU_MARGIN / BUTTON_W || row > ROWS - 0.5 + MENU_MARGIN / BUTTON_H ) return -1;
 
     // between two buttons is the nearest one, never the world behind them
     int c = std::min( 1, (int)lrint( column ) );
     int r = std::max( 0, std::min( ROWS - 1, (int)lrint( row ) ) );
+    return c * ROWS + r;
+}
+
+
+static bool pressMenu( const Gesture &inGesture ) {
+    int slot = menuSlotAt( inGesture );
+    if( slot == -1 ) return false;
     if( menuPage >= EMOTE_PAGE ) {
-        pressEmote( c * ROWS + r );
+        pressEmote( slot );
         return true;
     }
-    const Button &b = buttons[ menuPage ][ c * ROWS + r ];
+    const Button &b = buttons[ menuPage ][ slot ];
     if( b.name == NULL ) return true;
     if( b.works != NULL && ! b.works() ) show( "CAN'T DO THAT NOW" );
     else {
@@ -528,6 +540,16 @@ static const int MAX_WAITING = 3;
 static std::deque<Waiting> waiting;
 
 
+static void showHelp() {
+    helpShown = true;
+    menuShown = false;
+    practiceSteering = false;
+    std::fill( practiced, practiced + PRACTICE_COUNT, false );
+    waiting.clear();
+    recognizer.reset(); // the thumbs that opened it aren't practicing
+}
+
+
 static void play( const Waiting &inWaiting ) {
     LivingLifePage *page = HetuwMod::livingLifePage;
     const Gesture &g = inWaiting.gesture;
@@ -538,11 +560,11 @@ static void play( const Waiting &inWaiting ) {
     if( g.type == GestureRecognizer::AIM_WALK ) {
         roadRun = true;
         page->hetuwClickMove( lrint( at.x / CELL_D ) * CELL_D, lrint( at.y / CELL_D ) * CELL_D );
-        show( "WALK TO TARGET" );
+        show( "WALK TO CURSOR" );
     }
     else if( g.type == GestureRecognizer::AIM_USE ) {
         page->touchClick( at.x, at.y, armed == ATTACK, armed == ALT );
-        show( armed == ATTACK ? "ATTACK TARGET" : armed == ALT ? "ALT USE TARGET" : "USE TARGET" );
+        show( armed == ATTACK ? "ATTACK AT CURSOR" : armed == ALT ? "ALT USE AT CURSOR" : "USE AT CURSOR" );
         armed = NOTHING;
     }
     else if( g.type == GestureRecognizer::TAP && armed == ATTACK ) {
@@ -574,7 +596,7 @@ static void play( const Waiting &inWaiting ) {
 
 
 static void runGestures() {
-    if( helpShown ) return; // its taps only close it
+    if( helpShown ) return; // they are practice
     LivingLifePage *page = HetuwMod::livingLifePage;
 
     for( const Gesture &g : recognizer.take() ) {
@@ -687,7 +709,7 @@ static void updateAim() {
     if( aimFinger != f->id ) {
         aimFinger = f->id;
         // in the world, so that walking doesn't move it
-        if( f->aimedWalking ) {
+        if( f->aimedWalking && ! helpShown ) {
             doublePair p = keepOnScreen( toScreen( steerTarget.x * CELL_D, steerTarget.y * CELL_D ) );
             aimStart = toWorld( p.x, p.y );
         }
@@ -699,6 +721,39 @@ static void updateAim() {
                              aimStart.y + ( f->y - f->anchorY ) * scale );
     p = keepOnScreen( p );
     aimPos = toWorld( p.x, p.y );
+}
+
+
+// --- the help
+
+// ticks off what was tried, without doing it in the game
+static void stepPractice( double inTime ) {
+    for( const Gesture &g : recognizer.take() ) {
+        bool tap = g.type == GestureRecognizer::TAP;
+        if( g.type == GestureRecognizer::PINCH ) practiced[ P_ZOOM ] = true;
+        else if( g.type == GestureRecognizer::AIM_WALK ) practiced[ P_CURSOR_WALK ] = true;
+        else if( g.type == GestureRecognizer::AIM_USE ) practiced[ P_CURSOR_USE ] = true;
+        else if( tap && menuSlotAt( g ) != -1 ) practiced[ P_MENU ] = true;
+        else if( tap && overHelpClose( g.x, g.y ) ) {
+            helpShown = false;
+            menuShown = false;
+            recognizer.reset();
+            updateAim();
+            return;
+        }
+        else if( g.side == LEFT ) practiced[ tap ? P_STOP : P_STEP ] = true;
+        else if( g.special ) practiced[ P_SPECIAL ] = true;
+        else practiced[ tap ? P_USE_HERE : P_USE ] = true;
+    }
+
+    const Finger *left = recognizer.get( LEFT );
+    bool steering = left != NULL && left->role == GestureRecognizer::STEER;
+    if( steering ) practiced[ P_WALK ] = true;
+    else if( practiceSteering && left == NULL ) practiced[ P_LET_GO ] = true;
+    practiceSteering = steering;
+
+    updateAim();
+    stepMenu( inTime );
 }
 
 
@@ -763,6 +818,11 @@ static void readFingers() {
         }
     }
 #endif
+}
+
+
+bool helpIsOpen() {
+    return enabled && helpShown && HetuwMod::ourLiveObject != NULL;
 }
 
 
@@ -858,10 +918,7 @@ void step() {
     readFingers();
     recognizer.step( now );
     if( helpShown ) {
-        for( const Gesture &g : recognizer.take() ) {
-            if( g.type == GestureRecognizer::TAP && overHelpClose( g.x, g.y ) ) helpShown = false;
-        }
-        if( ! helpShown ) recognizer.reset();
+        stepPractice( now );
         return;
     }
     runGestures();
@@ -902,11 +959,12 @@ static void drawMenu() {
         const Button *b = menuPage >= EMOTE_PAGE ? NULL : &buttons[ menuPage ][ i ];
         if( b != NULL && b->name != NULL ) label = b->name;
         if( label.empty() ) continue;
-        bool works = b == NULL || b->works == NULL || b->works();
+        bool works = helpShown || b == NULL || b->works == NULL || b->works();
         doublePair screen = buttonCenter( i );
         doublePair p = toWorld( screen.x, screen.y );
 
-        setDrawColor( 0, 0, 0, works ? 0.75 : 0.35 );
+        if( helpShown ) setDrawColor( 0.25, 0.25, 0.25, 1 ); // over the help's text
+        else setDrawColor( 0, 0, 0, works ? 0.75 : 0.35 );
         drawRect( p, BUTTON_W / 2 * scale, BUTTON_H / 2 * scale );
         setDrawColor( 1, 1, 1, works ? 1 : 0.35 );
         drawLabel( label.c_str(), p, BUTTON_W - 16 );
@@ -939,8 +997,9 @@ static doublePair helpPos( double inX, double inY ) {
 }
 
 
-static void drawHelpText( const char *inText, double inX, double inY, double inMaxWidth,
-                          double inSize = 1 ) {
+// returns how wide it came out
+static double drawHelpText( const char *inText, double inX, double inY, double inMaxWidth,
+                            double inSize = 1 ) {
     double base = handwritingFont->hetuwGetScaleFactor();
     double scale = helpScale * inSize;
     handwritingFont->hetuwSetScaleFactor( base * scale );
@@ -950,49 +1009,95 @@ static void drawHelpText( const char *inText, double inX, double inY, double inM
     }
     handwritingFont->drawString( inText, helpPos( inX, inY ), alignCenter );
     handwritingFont->hetuwSetScaleFactor( base );
+    return std::min( width / helpScale, inMaxWidth );
 }
 
 
-static void drawHelp( bool inBackground ) {
+static void drawTick( double inX, double inY ) {
+    // a short and a long stroke, meeting at the bottom
+    doublePair a = helpPos( inX - 9, inY + 1 ), b = helpPos( inX - 2, inY - 8 ),
+        c = helpPos( inX + 12, inY + 12 );
+    double w = 5 * helpScale;
+    double strokes[] = { a.x, a.y, b.x, b.y, b.x, b.y + w * 1.4, a.x, a.y + w * 1.4,
+                         b.x, b.y, c.x, c.y, c.x, c.y + w * 1.4, b.x, b.y + w * 1.4 };
+    drawQuads( 2, strokes );
+}
+
+
+// in the game each one has a box that is ticked once it was tried
+static void drawHelpItem( const char *inText, double inX, double inY, double inMaxWidth,
+                          bool inBoxes, int inPractice ) {
+    static const double BOX = 26, GAP = 12;
+    if( ! inBoxes ) {
+        setDrawColor( 1, 1, 1, 1 );
+        drawHelpText( inText, inX, inY, inMaxWidth );
+        return;
+    }
+    bool done = practiced[ inPractice ];
+    double x = inX + ( BOX + GAP ) / 2;
+    if( done ) setDrawColor( 0.2, 1, 0.3, 1 );
+    else setDrawColor( 1, 1, 1, 1 );
+    double width = drawHelpText( inText, x, inY, inMaxWidth - BOX - GAP );
+
+    double boxX = x - width / 2 - GAP - BOX / 2, boxY = inY;
+    setDrawColor( 1, 1, 1, 0.8 );
+    drawRect( helpPos( boxX, boxY ), BOX / 2 * helpScale, BOX / 2 * helpScale );
+    setDrawColor( 0, 0, 0, 1 );
+    drawRect( helpPos( boxX, boxY ), ( BOX / 2 - 2 ) * helpScale, ( BOX / 2 - 2 ) * helpScale );
+    if( ! done ) return;
+    setDrawColor( 0.2, 1, 0.3, 1 );
+    drawTick( boxX, boxY );
+}
+
+
+static void drawHelp( bool inPlaying ) {
     double scale = helpScale;
-    if( inBackground ) {
+    if( inPlaying ) {
         setDrawColor( 0, 0, 0, 0.96 );
         drawRect( helpPos( 0, 0 ), helpHalfW * scale, helpHalfH * scale );
     }
     setDrawColor( 1, 1, 1, 0.3 );
-    drawRect( helpPos( 0, 95 ), 2 * scale, 135 * scale );
+    drawRect( helpPos( 0, 110 ), 2 * scale, 125 * scale );
 
     double column = std::min( 330.0, helpHalfW / 2 );
     double width = std::min( 600.0, helpHalfW - 40 );
-    setDrawColor( 1, 1, 1, 1 );
-    drawHelpText( "TOUCH CONTROLS", 0, 300, 600, 1.4 );
-
-    const char *left[] = { "SLIDE AND HOLD: WALK THAT WAY", "LET GO: STOP",
-                           "QUICK SWIPE: ONE STEP", "TAP: STOP WALKING" };
-    const char *right[] = { "SWIPE: USE THE TILE THAT WAY", "TAP: USE YOUR OWN TILE",
-                            "LEFT THUMB RESTING, THEN SWIPE OR TAP:",
-                            "SPECIAL ACTION, LIKE A RIGHT CLICK" };
-    setDrawColor( 0.2, 1, 0.3, 1 );
-    drawHelpText( "LEFT THUMB: MOVE", -column, 215, width, 1.15 );
-    setDrawColor( 1, 0.7, 0.1, 1 );
-    drawHelpText( "RIGHT THUMB: ACT", column, 215, width, 1.15 );
-    setDrawColor( 1, 1, 1, 1 );
-    for( int i = 0; i < 4; i++ ) {
-        drawHelpText( left[i], -column, 160 - i * 45, width );
-        drawHelpText( right[i], column, 160 - i * 45, width );
-    }
-
-    const char *both[] = {
-        "FAR TARGET: REST THE RIGHT THUMB, SLIDE THE LEFT ONE",
-        "LIFT THE LEFT TO WALK THERE, THE RIGHT TO USE IT",
-        "MENU: HOLD ONE THUMB STILL, TAP THE BUTTONS WITH THE OTHER",
-        "ZOOM: BOTH THUMBS DOWN TOGETHER, QUICKLY PINCH IN OR SPREAD OUT" };
     double wide = std::min( 1100.0, 2 * helpHalfW - 60 );
-    for( int i = 0; i < 4; i++ ) drawHelpText( both[i], 0, -60 - i * 45 - ( i / 2 ) * 15, wide );
+    setDrawColor( 1, 1, 1, 1 );
+    drawHelpText( inPlaying ? "TOUCH CONTROLS: TRY THEM HERE" : "TOUCH CONTROLS", 0, 300, 760, 1.4 );
+
+    setDrawColor( 0.2, 1, 0.3, 1 );
+    drawHelpText( "LEFT THUMB: MOVE", -column, 220, width, 1.15 );
+    setDrawColor( 1, 0.7, 0.1, 1 );
+    drawHelpText( "RIGHT THUMB: ACT", column, 220, width, 1.15 );
+
+    drawHelpItem( "SLIDE AND HOLD: WALK THAT WAY", -column, 165, width, inPlaying, P_WALK );
+    drawHelpItem( "LET GO: STOP", -column, 120, width, inPlaying, P_LET_GO );
+    drawHelpItem( "QUICK SWIPE: ONE STEP", -column, 75, width, inPlaying, P_STEP );
+    drawHelpItem( "TAP: STOP WALKING", -column, 30, width, inPlaying, P_STOP );
+
+    drawHelpItem( "SWIPE: USE THE TILE THAT WAY", column, 165, width, inPlaying, P_USE );
+    drawHelpItem( "TAP: USE YOUR OWN TILE", column, 120, width, inPlaying, P_USE_HERE );
+    drawHelpItem( "LEFT THUMB RESTING, THEN SWIPE OR TAP:", column, 75, width, inPlaying, P_SPECIAL );
+    if( inPlaying && practiced[ P_SPECIAL ] ) setDrawColor( 0.2, 1, 0.3, 1 );
+    else setDrawColor( 1, 1, 1, 1 );
+    drawHelpText( "SPECIAL ACTION, LIKE A RIGHT CLICK", column, 30, width );
+
+    setDrawColor( 0.3, 0.7, 1, 1 );
+    drawHelpText( "MOUSE CURSOR: REACH ANYTHING ON SCREEN", 0, -40, wide, 1.15 );
+    setDrawColor( 1, 1, 1, 1 );
+    drawHelpText( "HOLD THE RIGHT THUMB STILL, SLIDE THE LEFT TO MOVE THE CURSOR", 0, -90, wide );
+    double lift = std::min( 270.0, column );
+    drawHelpItem( "LIFT THE LEFT: WALK THERE", -lift, -135, width, inPlaying, P_CURSOR_WALK );
+    drawHelpItem( "LIFT THE RIGHT: USE IT", lift, -135, width, inPlaying, P_CURSOR_USE );
+
+    drawHelpItem( "MENU: HOLD ONE THUMB STILL, TAP THE BUTTONS WITH THE OTHER",
+                  0, -195, wide, inPlaying, P_MENU );
+    drawHelpItem( "ZOOM: BOTH THUMBS DOWN TOGETHER, QUICKLY PINCH IN OR SPREAD OUT",
+                  0, -240, wide, inPlaying, P_ZOOM );
 
     setDrawColor( 1, 0.85, 0.3, 1 );
     drawHelpText( "IN A GAME: MENU, MORE, TOUCH HELP SHOWS IT AGAIN. ALSO IN SETTINGS",
-                  0, -255, wide, 0.9 );
+                  0, -290, wide, 0.9 );
 }
 
 
@@ -1023,6 +1128,47 @@ void drawHelpPage() {
 }
 
 
+static void drawFingers() {
+    double scale = HetuwMod::zoomScale;
+    for( const Finger &f : recognizer.getFingers() ) {
+        if( f.role == GestureRecognizer::STEER ) {
+            setDrawColor( 1, 1, 1, 0.15 );
+            drawCircle( toWorld( f.startX, f.startY ), 60 * scale );
+            setDrawColor( 0, 0, 0, 0.9 );
+            drawCircle( toWorld( f.x, f.y ), 31 * scale );
+            setDrawColor( 0.2, 1, 0.3, 1 );
+            drawCircle( toWorld( f.x, f.y ), 28 * scale );
+            if( helpShown ) continue;
+            setDrawColor( 0.2, 1, 0.3, 0.25 );
+            drawTile( steerTarget.x, steerTarget.y );
+            setDrawColor( 0, 0, 0, 0.9 );
+            drawTileBorder( steerTarget.x, steerTarget.y, 4 * scale );
+        }
+        else if( f.role == GestureRecognizer::AIM && aimFinger == f.id ) {
+            double tileX = lrint( aimPos.x / CELL_D );
+            double tileY = lrint( aimPos.y / CELL_D );
+            if( ! helpShown ) {
+                setDrawColor( 1, 0.7, 0.1, 0.25 );
+                drawTile( tileX, tileY );
+                setDrawColor( 0, 0, 0, 0.9 );
+                drawTileBorder( tileX, tileY, 4 * scale );
+            }
+            setDrawColor( 0, 0, 0, 0.9 );
+            drawRect( aimPos, 21 * scale, 5 * scale );
+            drawRect( aimPos, 5 * scale, 21 * scale );
+            setDrawColor( 1, 0.7, 0.1, 1 );
+            drawRect( aimPos, 18 * scale, 2 * scale );
+            drawRect( aimPos, 2 * scale, 18 * scale );
+        }
+        else if( ( debug || helpShown ) && f.role != GestureRecognizer::DONE ) {
+            if( f.held ) setDrawColor( 1, 0.7, 0.1, 0.4 );
+            else setDrawColor( 0.3, 0.7, 1, 0.4 );
+            drawCircle( toWorld( f.x, f.y ), 28 * scale );
+        }
+    }
+}
+
+
 void draw() {
     if( ! enabled || HetuwMod::ourLiveObject == NULL ) return;
 
@@ -1034,42 +1180,12 @@ void draw() {
         helpHalfH = halfHeight();
         drawHelp( true );
         drawHelpClose();
+        drawFingers();
+        if( menuShown ) drawMenu();
         return;
     }
 
-    for( const Finger &f : recognizer.getFingers() ) {
-        if( f.role == GestureRecognizer::STEER ) {
-            setDrawColor( 1, 1, 1, 0.15 );
-            drawCircle( toWorld( f.startX, f.startY ), 60 * scale );
-            setDrawColor( 0, 0, 0, 0.9 );
-            drawCircle( toWorld( f.x, f.y ), 31 * scale );
-            setDrawColor( 0.2, 1, 0.3, 1 );
-            drawCircle( toWorld( f.x, f.y ), 28 * scale );
-            setDrawColor( 0.2, 1, 0.3, 0.25 );
-            drawTile( steerTarget.x, steerTarget.y );
-            setDrawColor( 0, 0, 0, 0.9 );
-            drawTileBorder( steerTarget.x, steerTarget.y, 4 * scale );
-        }
-        else if( f.role == GestureRecognizer::AIM && aimFinger == f.id ) {
-            double tileX = lrint( aimPos.x / CELL_D );
-            double tileY = lrint( aimPos.y / CELL_D );
-            setDrawColor( 1, 0.7, 0.1, 0.25 );
-            drawTile( tileX, tileY );
-            setDrawColor( 0, 0, 0, 0.9 );
-            drawTileBorder( tileX, tileY, 4 * scale );
-            drawRect( aimPos, 21 * scale, 5 * scale );
-            drawRect( aimPos, 5 * scale, 21 * scale );
-            setDrawColor( 1, 0.7, 0.1, 1 );
-            drawRect( aimPos, 18 * scale, 2 * scale );
-            drawRect( aimPos, 2 * scale, 18 * scale );
-        }
-        else if( debug && f.role != GestureRecognizer::DONE ) {
-            if( f.held ) setDrawColor( 1, 0.7, 0.1, 0.4 );
-            else setDrawColor( 0.3, 0.7, 1, 0.4 );
-            drawCircle( toWorld( f.x, f.y ), 28 * scale );
-        }
-    }
-
+    drawFingers();
     if( menuShown ) drawMenu();
 
 #ifdef MOBILE

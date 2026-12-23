@@ -26193,6 +26193,9 @@ void LivingLifePage::pointerDown( float inX, float inY ) {
         return;
         }
 
+    // it covers the panels, so they can't take its taps
+    if( TouchControls::helpIsOpen() && mServerSocket != -1 && ! touchClicking &&
+        TouchControls::pointerDown( inX, inY ) ) return;
     
     if( VoicePanel::mouseDown( inX, inY ) ) return;
 
