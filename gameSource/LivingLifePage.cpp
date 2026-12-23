@@ -967,7 +967,7 @@ static void addTempHomeLocation( int inX, int inY,
                                  LiveObject *inPersonO,
                                  const char *inPersonKey ) {
 	if (!inPerson) HetuwMod::addHomeLocation( inX, inY, HetuwMod::hpt_map );
-	else if (inPersonKey && strstr(inPersonKey, "expt")) HetuwMod::addHomeLocation( inX, inY, HetuwMod::hpt_expert, 0, inPersonID );
+	else if (inPersonKey && strstr(inPersonKey, "expt")) HetuwMod::addHomeLocation( inX, inY, HetuwMod::hpt_expert, inPersonID );
 	else HetuwMod::addPersonHomeLocation( inX, inY, inPersonID );
     if( ! doesNewTempLocationTrumpPrevious( inPersonKey ) ) {
         // existing key has higher priority

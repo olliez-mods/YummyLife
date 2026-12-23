@@ -91,13 +91,27 @@ void GPS::setGlobalBirth(int x, int y){
     createGPSHomeMarker();
 
     loadSavedCoords();
-    for(auto globalCoord : savedCoords) {
+    // Custom coords made this life win over saved ones with the same name or tile
+    std::vector<HetuwMod::HomePos*> current = HetuwMod::homePosStack;
+    for(const auto &globalCoord : savedCoords) {
         // coord is in global terms, must convert to relative
         int relX = globalCoord.x - globalBirthX;
         int relY = globalCoord.y - globalBirthY;
-        HetuwMod::addHomeLocation(relX, relY, HetuwMod::hpt_custom, globalCoord.name);
-        onHomeLocationChange(HetuwMod::hpt_custom);
+        bool replaced = false;
+        for(auto homePos : current) {
+            if(homePos->type != HetuwMod::hpt_custom) continue;
+            if(homePos->text == globalCoord.name || (homePos->x == relX && homePos->y == relY)) replaced = true;
+        }
+        if(replaced) continue;
+
+        HetuwMod::HomePos *p = new HetuwMod::HomePos();
+        p->x = relX;
+        p->y = relY;
+        p->type = HetuwMod::hpt_custom;
+        p->text = globalCoord.name;
+        HetuwMod::addHomeLocation(p);
     }
+    onHomeLocationChange(HetuwMod::hpt_custom);
 
     Phex::onGlobalBirthSet(x, y);
 }
@@ -285,6 +299,25 @@ void GPS::step() {
     // GPS logic would go here
 }
 
+// "<name> <x> <y>", the name can have spaces
+bool GPS::parseSavedCoord(std::string line, SavedCoord &sc) {
+    line.erase(line.find_last_not_of(" \t\r") + 1);
+    size_t ySep = line.find_last_of(' ');
+    if(ySep == std::string::npos) return false;
+    size_t xEnd = line.find_last_not_of(' ', ySep);
+    if(xEnd == std::string::npos) return false;
+    size_t xSep = line.find_last_of(' ', xEnd);
+    if(xSep == std::string::npos) return false;
+    size_t nameEnd = line.find_last_not_of(' ', xSep);
+    if(nameEnd == std::string::npos) return false;
+    try {
+        sc.x = std::stoi(line.substr(xSep + 1));
+        sc.y = std::stoi(line.substr(ySep + 1));
+    } catch (...) { return false; }
+    sc.name = line.substr(0, nameEnd + 1);
+    return true;
+}
+
 // Load saved coords from file
 void GPS::loadSavedCoords(){
     savedCoords.clear();
@@ -293,13 +326,13 @@ void GPS::loadSavedCoords(){
     if (inFile.is_open()) {
         std::string line;
         while (std::getline(inFile, line)) {
-            try {
-            std::istringstream ss(line);
             SavedCoord sc;
-            ss >> sc.name >> sc.x >> sc.y;
+            if(!parseSavedCoord(line, sc)) {
+                printf("GPS Failed to parse saved coord line: %s\n", line.c_str());
+                continue;
+            }
             savedCoords.push_back(sc);
             num++;
-            } catch (...) { printf("GPS Failed to parse saved coord line: %s\n", line.c_str()); }
         }
         inFile.close();
     }
@@ -328,7 +361,7 @@ void GPS::saveCoordsFromHomePosStack() {
         int globalX = homePos->x + globalBirthX;
         int globalY = homePos->y + globalBirthY;
         SavedCoord sc;
-        sc.name = homePos->c;
+        sc.name = homePos->text;
         sc.x = globalX;
         sc.y = globalY;
         savedCoords.push_back(sc);
@@ -336,21 +369,39 @@ void GPS::saveCoordsFromHomePosStack() {
     writeSavedCoords();
 }
 
-void GPS::writeSavedCoords(){
+// Same rules as HetuwMod::setCustomCoord
+bool GPS::saveCoordToFile(const std::string &name, int globalX, int globalY) {
+    loadSavedCoords();
+    SavedCoord *match = NULL;
+    for(auto &sc : savedCoords) if(!match && sc.name == name) match = &sc;
+    for(auto &sc : savedCoords) if(!match && sc.x == globalX && sc.y == globalY) match = &sc;
+    if(!match) {
+        savedCoords.push_back(SavedCoord());
+        match = &savedCoords.back();
+    }
+    match->name = name;
+    match->x = globalX;
+    match->y = globalY;
+    return writeSavedCoords();
+}
+
+bool GPS::writeSavedCoords(){
     try {
-        int num = 0;
         std::ofstream outFile(SAVED_COORDS_FILENAME);
-        if (outFile.is_open()) {
-            for (const SavedCoord& sc : savedCoords) {
-                outFile << sc.name << " " << sc.x << " " << sc.y << "\n";
-                num++;
-            }
-            outFile.close();
+        for (const SavedCoord& sc : savedCoords) {
+            outFile << sc.name << " " << sc.x << " " << sc.y << "\n";
         }
-        printf("GPS Saved %d custom coords to file\n", num);
+        outFile.close();
+        if (!outFile) {
+            printf("GPS Failed to save coords to file\n");
+            return false;
+        }
+        printf("GPS Saved %d custom coords to file\n", (int)savedCoords.size());
+        return true;
     } catch (...) {
         printf("GPS Failed to save coords to file... trying again\n");
         triggerSaveProcess = true; // Try again
+        return false;
     }
 }
 

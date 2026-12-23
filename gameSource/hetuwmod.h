@@ -220,7 +220,6 @@ public:
 	struct HomePos {
 		int x;
 		int y;
-		char c = 0;
 		string text = "";
 		homePosType type;
 		string drawStr;
@@ -394,7 +393,6 @@ public:
 	static HetuwFont *customFont;
 
 	static std::string helpTextSearch[];
-	static std::string helpTextCustomCoord[];
 
 	static std::string hexRaceColor_brown;
 	static std::string hexRaceColor_ginger;
@@ -501,7 +499,7 @@ public:
 	// for TouchControls
 	static void toggleMap() { bDrawMap = !bDrawMap; }
 	static bool gridIsShown() { return bDrawGrid; }
-	static bool isWaitingForTyping() { return bDrawInputString || bNextCharForHome; }
+	static bool isWaitingForTyping() { return bDrawInputString; }
 	static std::string getTypedString() { return bDrawInputString ? tempInputString : ""; }
 	static void removeSearches( bool onlyLast );
 	static bool hasSearches() { return searchWordList.size() > 0; }
@@ -513,11 +511,7 @@ public:
 	static void sendEmote(string emoteName);
 	static void sendEmote(int emoteId);
 
-	static void drawCoordsHelpA();
-	static void drawCoordsHelpB();
-	static void drawCoordsHelpC();
 	static void drawSearchHelpText();
-	static void drawCustomCoordHelpText();
 
 	static void setMoveDirection(int &x, int &y, int direction);
 	static int getMoveDirection();
@@ -602,7 +596,9 @@ public:
 
 	static std::vector<HomePos*> homePosStack;
 	static void addHomeLocation(HomePos *p);
-	static void addHomeLocation( int x, int y, homePosType type, char c = 0, int personID = -1 );
+	static void addHomeLocation( int x, int y, homePosType type, int personID = -1 );
+	static HomePos* findCustomCoord(const string &name);
+	static void setCustomCoord(const string &name, int x, int y);
 	static void setHomeLocationText(int x, int y, homePosType type, char *text);
 	static void setMapText(char *message, int mapX, int mapY);
 	static void logHomeLocation(HomePos* hp);
@@ -827,7 +823,6 @@ public:
 private:
 	static void drawHomeCords();
 	static void setDrawColorToCoordType(homePosType type);
-	static bool bNextCharForHome;
 	static void createCordsDrawStr();
 	static float longestCordsTextWidth;
 
@@ -838,10 +833,22 @@ private:
 	static bool bDrawInputString;
 	static string tempInputString;
 
-	static int getCustomCords;
-	static char tempCordChar;
+	enum coordInputMode { cim_none, cim_here, cim_relative, cim_global, cim_rename };
+	enum coordInputStep { cis_name, cis_x, cis_y };
+	static const unsigned maxCoordNameLength = 12;
+	static coordInputMode coordInput;
+	static coordInputStep coordStep;
+	static bool coordNameTaken;
+	static string tempCordName;
 	static int tempCordX;
 	static int tempCordY;
+	static HomePos *coordToRename;
+	static void openCoordInput(coordInputMode mode, HomePos *toRename = NULL);
+	static void closeCoordInput();
+	static void coordInputKeyDown(unsigned char c);
+	static void coordInputEnter();
+	static void finishCoordInput();
+	static void drawCoordInputHelp();
 
 	static void drawSearchTiles();
 	static void drawSearchTilesLoop(bool drawText);

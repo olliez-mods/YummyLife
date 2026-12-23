@@ -244,17 +244,19 @@ std::vector<HetuwMod::DeathMsg*> HetuwMod::deathMessages;
 bool HetuwMod::bDrawHomeCords;
 float HetuwMod::longestCordsTextWidth = 0;
 std::vector<HetuwMod::HomePos*> HetuwMod::homePosStack;
-bool HetuwMod::bNextCharForHome;
 
 GridPos HetuwMod::cordOffset;
 
 bool HetuwMod::bDrawInputString;
 string HetuwMod::tempInputString;
 
-int HetuwMod::getCustomCords;
-char HetuwMod::tempCordChar;
+HetuwMod::coordInputMode HetuwMod::coordInput = HetuwMod::cim_none;
+HetuwMod::coordInputStep HetuwMod::coordStep = HetuwMod::cis_name;
+bool HetuwMod::coordNameTaken = false;
+string HetuwMod::tempCordName;
 int HetuwMod::tempCordX;
 int HetuwMod::tempCordY;
+HetuwMod::HomePos *HetuwMod::coordToRename = NULL;
 
 bool HetuwMod::searchIncludeHashText = false;
 bool *HetuwMod::objIsBeingSearched;
@@ -421,7 +423,6 @@ static vector<string> defaultAutoDieOptions;
 HetuwFont *HetuwMod::customFont = NULL;
 
 std::string HetuwMod::helpTextSearch[8];
-std::string HetuwMod::helpTextCustomCoord[5];
 
 std::string HetuwMod::hexRaceColor_brown = "a85e3d";
 std::string HetuwMod::hexRaceColor_ginger = "f2cac1";
@@ -569,16 +570,6 @@ void HetuwMod::initHelpText() {
 	helpTextSearch[4] += toupper(charKey_Search);
 
 	helpTextSearch[5] = "Or click on it in the list";
-
-
-	helpTextCustomCoord[0] = "You pressed ";
-	helpTextCustomCoord[0] += toupper(charKey_CreateHome);
-	helpTextCustomCoord[0] += " to create a new coord";
-
-	helpTextCustomCoord[1] += "Abort with ESC";
-	helpTextCustomCoord[2] += "Press any letter key to create a custom coord";
-	helpTextCustomCoord[3] += "Left click a coord in the list to make it your 0,0 position";
-	helpTextCustomCoord[4] += "Remove a coord by left clicking it while holding CTRL";
 }
 
 void HetuwMod::splitLogLine(string* lineElements, string line) { // lineElements should be a string array with size 16
@@ -1411,10 +1402,8 @@ void HetuwMod::initOnServerJoin() { // will be called from LivingLifePage.cpp an
 	lastDoorToOpenX = 9999;
 	lastDoorToOpenY = 9999;
 	
-	bNextCharForHome = false;
-
 	bDrawInputString = false;
-	getCustomCords = 0;
+	closeCoordInput();
 
 	getSearchInput = 0;
 
@@ -2181,7 +2170,6 @@ void HetuwMod::logHomeLocation(HomePos* hp) {
 	data = data + typeName + hetuwLogSeperator;
 	data = data + "X: " + to_string(hp->x) + hetuwLogSeperator;
 	data = data + "Y: " + to_string(hp->y);
-	if (hp->type == hpt_custom) data = data + hetuwLogSeperator + hp->c;
 	if (hp->text.length() > 0) data = data + hetuwLogSeperator + hp->text;
 
 	writeLineToLogs("coord", data);
@@ -2203,7 +2191,7 @@ void HetuwMod::addHomeLocation(HomePos *p) {
 	logHomeLocation(p);
 }
 
-void HetuwMod::addHomeLocation( int x, int y, homePosType type, char c, int personID ) {
+void HetuwMod::addHomeLocation( int x, int y, homePosType type, int personID ) {
 	if (personID >= 0 && type != hpt_expert) {
 		for (unsigned i=0; i<homePosStack.size(); i++) {
 			if (homePosStack[i]->personID == personID && homePosStack[i]->type == type) {
@@ -2216,26 +2204,6 @@ void HetuwMod::addHomeLocation( int x, int y, homePosType type, char c, int pers
 	}
 
 	int id = -1;
-	if (type == hpt_custom) {
-		bool cordsAlreadyExist = false;
-		for (unsigned i=0; i<homePosStack.size(); i++) {
-			if (c == homePosStack[i]->c) {
-				id = i;
-			}
-			if (homePosStack[i]->x == x && homePosStack[i]->y == y) {
-				cordsAlreadyExist = true;
-			}
-		}
-		if (cordsAlreadyExist) return;
-		if (id >= 0) { // overwrite existing
-			homePosStack[id]->x = x;
-			homePosStack[id]->y = y;
-			logHomeLocation(homePosStack[id]);
-			GPS::onHomeLocationChange(type);
-			return;
-		}
-	}
- 
 	for (unsigned i=0; i<homePosStack.size(); i++) {
 		if (homePosStack[i]->x == x && homePosStack[i]->y == y) {
 			id = i;
@@ -2248,7 +2216,6 @@ void HetuwMod::addHomeLocation( int x, int y, homePosType type, char c, int pers
 	p->x = x;
 	p->y = y;
 	p->type = type;
-	p->c = c;
 	p->personID = personID;
 	homePosStack.push_back(p);
 	logHomeLocation(p);
@@ -2256,6 +2223,32 @@ void HetuwMod::addHomeLocation( int x, int y, homePosType type, char c, int pers
 
 	if (type == hpt_bell) Phex::onRingBell(x, y);
 	if (type == hpt_apoc) Phex::onRingApoc(x, y);
+}
+
+HetuwMod::HomePos* HetuwMod::findCustomCoord(const string &name) {
+	for (unsigned i=0; i<homePosStack.size(); i++) {
+		if (homePosStack[i]->type == hpt_custom && homePosStack[i]->text == name) return homePosStack[i];
+	}
+	return NULL;
+}
+
+// Moves the coord with this name, or renames the custom coord on this tile, or adds a new one
+void HetuwMod::setCustomCoord(const string &name, int x, int y) {
+	HomePos *p = findCustomCoord(name);
+	for (unsigned i=0; !p && i<homePosStack.size(); i++) {
+		HomePos *h = homePosStack[i];
+		if (h->type == hpt_custom && h->x == x && h->y == y) p = h;
+	}
+	if (!p) {
+		p = new HomePos();
+		p->type = hpt_custom;
+		homePosStack.push_back(p);
+	}
+	p->text = name;
+	p->x = x;
+	p->y = y;
+	logHomeLocation(p);
+	GPS::onHomeLocationChange(hpt_custom);
 }
 
 void HetuwMod::setHomeLocationText(int x, int y, homePosType type, char *text) {
@@ -2595,17 +2588,14 @@ void HetuwMod::livingLifeDraw() {
 	VoiceChat::draw();
 	if (bDrawMap) drawMap();
 	Phex::draw();
-	if (getCustomCords == 1) drawCoordsHelpA();
 	if (bDrawInputString) {
 		if (getSearchInput > 0) {
 			drawSearchHelpText();
 			drawSearchHistory();
 		}
-		if (getCustomCords == 2) drawCoordsHelpB();
-		if (getCustomCords == 3) drawCoordsHelpC();
+		if (coordInput != cim_none) drawCoordInputHelp();
 		drawInputString();
 	}
-	if (bNextCharForHome) drawCustomCoordHelpText();
 	if (bDrawHelp) drawHelp();
 
 	//setDrawColor( 1.0, 0, 0, 1.0 );
@@ -2635,42 +2625,6 @@ void HetuwMod::livingLifeDraw() {
 	VoicePanel::draw();
 }
 
-void HetuwMod::drawCoordsHelpA() {
-	double scale = customFont->hetuwGetScaleFactor();
-	customFont->hetuwSetScaleFactor(scale * guiScale);
-
-	doublePair drawPos = lastScreenViewCenter;
-	drawPos.y += customFont->getFontHeight()*1.1;
-	drawPos = drawCustomTextWithBckgr(drawPos, "Press any letter key to create new coord");
-	drawPos = drawCustomTextWithBckgr(drawPos, "Press ESC to abort");
-
-	customFont->hetuwSetScaleFactor(scale);
-}
-
-void HetuwMod::drawCoordsHelpB() {
-	double scale = customFont->hetuwGetScaleFactor();
-	customFont->hetuwSetScaleFactor(scale * guiScale);
-
-	doublePair drawPos = lastScreenViewCenter;
-	drawPos.y += viewHeight*0.15;
-	drawPos = drawCustomTextWithBckgr(drawPos, "Type the X value of the coord");
-	drawPos = drawCustomTextWithBckgr(drawPos, "Press ESC to abort");
-
-	customFont->hetuwSetScaleFactor(scale);
-}
-
-void HetuwMod::drawCoordsHelpC() {
-	double scale = customFont->hetuwGetScaleFactor();
-	customFont->hetuwSetScaleFactor(scale * guiScale);
-
-	doublePair drawPos = lastScreenViewCenter;
-	drawPos.y += viewHeight*0.15;
-	drawPos = drawCustomTextWithBckgr(drawPos, "Type the Y value of the coord");
-	drawPos = drawCustomTextWithBckgr(drawPos, "Press ESC to abort");
-
-	customFont->hetuwSetScaleFactor(scale);
-}
-
 void HetuwMod::drawSearchHelpText() {
 	double scale = customFont->hetuwGetScaleFactor();
 	customFont->hetuwSetScaleFactor(scale * guiScale);
@@ -2690,20 +2644,33 @@ void HetuwMod::drawSearchHelpText() {
 	customFont->hetuwSetScaleFactor(scale);
 }
 
-void HetuwMod::drawCustomCoordHelpText() {
+void HetuwMod::drawCoordInputHelp() {
 	double scale = customFont->hetuwGetScaleFactor();
 	customFont->hetuwSetScaleFactor(scale * guiScale);
 
 	float lineHeight = customFont->getFontHeight();
 	doublePair drawPos = lastScreenViewCenter;
 	drawPos.y += viewHeight*0.2;
-	drawPos = drawCustomTextWithBckgr(drawPos, helpTextCustomCoord[0].c_str());
-	drawPos = drawCustomTextWithBckgr(drawPos, helpTextCustomCoord[1].c_str());
-	drawPos.y -= lineHeight;
-	drawPos = drawCustomTextWithBckgr(drawPos, helpTextCustomCoord[2].c_str());
-	drawPos.y -= lineHeight;
-	drawPos = drawCustomTextWithBckgr(drawPos, helpTextCustomCoord[3].c_str());
-	drawPos = drawCustomTextWithBckgr(drawPos, helpTextCustomCoord[4].c_str());
+
+	if (coordStep == cis_name) {
+		if (coordNameTaken) drawPos = drawCustomTextWithBckgr(drawPos, "Another coord already has that name");
+		else if (coordInput == cim_rename) drawPos = drawCustomTextWithBckgr(drawPos, "Type a new name for this coord");
+		else if (coordInput == cim_global) drawPos = drawCustomTextWithBckgr(drawPos, "Type a name for the new global coord");
+		else drawPos = drawCustomTextWithBckgr(drawPos, "Type a name for the new coord");
+	} else {
+		string text = "Type the ";
+		if (coordInput == cim_global) text += "global ";
+		text += coordStep == cis_x ? "X" : "Y";
+		text += " value of the coord";
+		drawPos = drawCustomTextWithBckgr(drawPos, text.c_str());
+	}
+	drawPos = drawCustomTextWithBckgr(drawPos, "Confirm with ENTER, abort with ESC");
+
+	if (coordInput == cim_here) {
+		drawPos.y -= lineHeight;
+		drawPos = drawCustomTextWithBckgr(drawPos, "Click a coord in the list to make it your 0,0 position");
+		drawPos = drawCustomTextWithBckgr(drawPos, "SHIFT + click renames it, CTRL + click removes it");
+	}
 
 	customFont->hetuwSetScaleFactor(scale);
 }
@@ -3195,7 +3162,7 @@ void HetuwMod::createCordsDrawStr() {
 
 		switch (homePosStack[i]->type) {
 			case hpt_custom:
-				snprintf( sBufA, sizeof(sBufA), "%c %d %d%s", homePosStack[i]->c, homePosStack[i]->x+cordOffset.x, homePosStack[i]->y+cordOffset.y, eta.c_str() );
+				snprintf( sBufA, sizeof(sBufA), "%.*s %d %d%s", (int)maxCoordNameLength, homePosStack[i]->text.c_str(), homePosStack[i]->x+cordOffset.x, homePosStack[i]->y+cordOffset.y, eta.c_str() );
 				break;
 			case hpt_birth:
 				snprintf( sBufA, sizeof(sBufA), "BIRTH %d %d%s", homePosStack[i]->x+cordOffset.x, homePosStack[i]->y+cordOffset.y, eta.c_str() );
@@ -3888,6 +3855,117 @@ bool HetuwMod::addToTempInputString( unsigned char c, bool onlyNumbers, int minS
 	return true;
 }
 
+void HetuwMod::openCoordInput(coordInputMode mode, HomePos *toRename) {
+	closeSearchInput();
+	coordInput = mode;
+	coordStep = cis_name;
+	coordNameTaken = false;
+	coordToRename = toRename;
+	tempCordX = lround(ourLiveObject->currentPos.x);
+	tempCordY = lround(ourLiveObject->currentPos.y);
+	tempInputString = "NAME: ";
+	if (toRename) tempInputString += toRename->text;
+	bDrawInputString = true;
+}
+
+void HetuwMod::closeCoordInput() {
+	if (coordInput == cim_none) return;
+	coordInput = cim_none;
+	coordToRename = NULL;
+	bDrawInputString = false;
+}
+
+void HetuwMod::coordInputKeyDown(unsigned char c) {
+	if (c == 13) { // ENTER
+		coordInputEnter();
+		return;
+	}
+	if (coordStep != cis_name) {
+		addToTempInputString( c, true, 3 );
+		return;
+	}
+	const unsigned prefixLength = 6; // "NAME: "
+	if (c != 8) {
+		c = toupper(c);
+		bool allowed = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '\'';
+		if (!allowed) return;
+		if (tempInputString.length() >= prefixLength + maxCoordNameLength) return;
+		if (c == ' ' && tempInputString.back() == ' ') return;
+	}
+	coordNameTaken = false;
+	addToTempInputString( c, false, prefixLength );
+}
+
+void HetuwMod::coordInputEnter() {
+	if (coordStep == cis_name) {
+		tempCordName = tempInputString.substr(6);
+		if (!tempCordName.empty() && tempCordName.back() == ' ') tempCordName.pop_back();
+		if (tempCordName.empty()) {
+			closeCoordInput();
+		} else if (coordInput == cim_rename) {
+			HomePos *other = findCustomCoord(tempCordName);
+			coordNameTaken = other && other != coordToRename;
+			if (!coordNameTaken) finishCoordInput();
+		} else if (coordInput == cim_here) {
+			finishCoordInput();
+		} else {
+			coordStep = cis_x;
+			tempInputString = "X: ";
+		}
+		return;
+	}
+
+	int value;
+	try {
+		value = stoi( tempInputString.substr(3) );
+	} catch(std::exception const & e) {
+		closeCoordInput();
+		return;
+	}
+	if (coordStep == cis_x) {
+		tempCordX = value;
+		coordStep = cis_y;
+		tempInputString = "Y: ";
+	} else {
+		tempCordY = value;
+		finishCoordInput();
+	}
+}
+
+void HetuwMod::finishCoordInput() {
+	coordInputMode mode = coordInput;
+	HomePos *toRename = coordToRename;
+	closeCoordInput();
+
+	if (mode == cim_rename) {
+		// it can be removed while we type
+		if (std::find(homePosStack.begin(), homePosStack.end(), toRename) == homePosStack.end()) return;
+		toRename->text = tempCordName;
+		logHomeLocation(toRename);
+		GPS::onHomeLocationChange(hpt_custom);
+		return;
+	}
+
+	int x = tempCordX;
+	int y = tempCordY;
+	if (mode == cim_relative) {
+		x -= cordOffset.x;
+		y -= cordOffset.y;
+	} else if (mode == cim_global) {
+		int birthX, birthY;
+		if (!GPS::getGlobalBirth(birthX, birthY)) {
+			bool saved = GPS::saveCoordToFile(tempCordName, x, y);
+			livingLifePage->publicDisplayGlobalMessage(saved ?
+				"COORD SAVED.**IT SHOWS UP ONCE YOUR GPS IS KNOWN." : "COULD NOT SAVE THE COORD.");
+			return;
+		}
+		x -= birthX;
+		y -= birthY;
+	}
+	setCustomCoord(tempCordName, x, y);
+	bDrawHomeCords = true;
+}
+
 // when return true -> end/return in keyDown function in LivingLife
 bool HetuwMod::livingLifeKeyDown(unsigned char inASCII) {
 	if (ourLiveObject == NULL) {
@@ -3901,14 +3979,14 @@ bool HetuwMod::livingLifeKeyDown(unsigned char inASCII) {
 	}
 
 	// The default ` never types anything, so it keeps working with a text box open
-	bool typing = livingLifePage->hetuwSayFieldIsFocused() || Phex::hasFocus;
+	bool typing = livingLifePage->hetuwSayFieldIsFocused() || Phex::hasFocus || bDrawInputString;
 	if (VoiceChat::isOn() && !isCommandKeyDown() && isCharKey(inASCII, charKey_VoiceTalk)
 		&& (!typing || charKey_VoiceTalk == '`')) {
 		VoiceChat::setTalkKey(true);
 		return true;
 	}
 
-	if (Phex::onKeyDown(inASCII)) return true;
+	if ((coordInput == cim_none || Phex::hasFocus) && Phex::onKeyDown(inASCII)) return true;
 
 	if (livingLifePage->hetuwSayFieldIsFocused()) {
 		return false;
@@ -3933,7 +4011,7 @@ bool HetuwMod::livingLifeKeyDown(unsigned char inASCII) {
 		lastPosY = 9999;
 		stopAutoRoadRunTime = time(NULL);
 		activateAutoRoadRun = true;
-		getCustomCords = 0;
+		closeCoordInput();
 		closeSearchInput();
 		bxRay = false;
 		bHidePlayers = false;
@@ -3942,55 +4020,9 @@ bool HetuwMod::livingLifeKeyDown(unsigned char inASCII) {
 		bDrawPhotoRec = false;
 	}
 
-	if (bNextCharForHome) {
-		bNextCharForHome = false;
-		char c = toupper(inASCII);
-		if (c >= 65 && c <= 90) {
-			addHomeLocation( ourLiveObject->xd, ourLiveObject->yd, hpt_custom, c );
-			bDrawHomeCords = true;
-			return true;
-		}
-	}
-
-	if (getCustomCords > 0) {
-		if (getCustomCords == 1) {
-			tempCordChar = toupper(inASCII);
-			tempInputString = "X: ";
-			getCustomCords++;
-			bDrawInputString = true;
-			return true;
-		} else {
-			if (inASCII == 13) { // ENTER
-				if (getCustomCords == 3) {
-					string cordStr = tempInputString.substr(3, tempInputString.length());
-					try {
-						tempCordY = stoi( cordStr );
-					} catch(std::exception const & e) {
-						getCustomCords = 0;
-						bDrawInputString = false;
-						return true;
-					}
-					addHomeLocation( tempCordX-cordOffset.x, tempCordY-cordOffset.y, hpt_custom, tempCordChar );
-					getCustomCords = 0;
-					bDrawInputString = false;
-					bDrawHomeCords = true;
-					return true;
-				}
-				string cordStr = tempInputString.substr(3, tempInputString.length());
-				try {
-					tempCordX = stoi( cordStr );
-				} catch(std::exception const & e) {
-					getCustomCords = 0;
-					bDrawInputString = false;
-					return true;
-				}
-				tempInputString = "Y: ";
-				getCustomCords++;
-				return true;
-			}
-			addToTempInputString( inASCII, true, 3);
-			return true;
-		}
+	if (coordInput != cim_none) {
+		coordInputKeyDown( inASCII );
+		return true;
 	}
 
 	if (getSearchInput > 0) {
@@ -4140,11 +4172,15 @@ bool HetuwMod::livingLifeKeyDown(unsigned char inASCII) {
 		return true;
 	}
 	if (!commandKey && !shiftKey && isCharKey(inASCII, charKey_CreateHome)) {
-		bNextCharForHome = true;
+		openCoordInput( cim_here );
 		return true;
 	}
 	if (!commandKey && shiftKey && isCharKey(inASCII, charKey_CreateHome)) {
-		getCustomCords = 1;
+		openCoordInput( cim_relative );
+		return true;
+	}
+	if (controlKey && shiftKey && inASCII+64 == toupper(charKey_CreateHome)) {
+		openCoordInput( cim_global );
 		return true;
 	}
 	if (!commandKey && !shiftKey && isCharKey(inASCII, charKey_Search)) {
@@ -4535,6 +4571,8 @@ bool HetuwMod::livingLifePageMouseDown( float mX, float mY ) {
 						int removedType = homePosStack[i]->type;
 						homePosStack.erase(homePosStack.begin()+i);
 						GPS::onHomeLocationChange(removedType);
+					} else if (isShiftKeyDown() && homePosStack[i]->type == hpt_custom) {
+						openCoordInput( cim_rename, homePosStack[i] );
 					} else {
 						cordOffset.x = -homePosStack[i]->x;
 						cordOffset.y = -homePosStack[i]->y;
@@ -5761,7 +5799,7 @@ void HetuwMod::addSearchWord( const char *word ) {
 // YummyLife: escape closes our search prompt, so the game should not also
 // open the pause screen on that same press
 bool HetuwMod::escapeConsumed() {
-	return getSearchInput > 0;
+	return getSearchInput > 0 || coordInput != cim_none;
 }
 
 void HetuwMod::closeSearchInput() {
@@ -6378,10 +6416,13 @@ void HetuwMod::drawHelp() {
 	drawPos.y -= lineHeight;
 	livingLifePage->hetuwDrawScaledHandwritingFont( "CTRL+ARROWKEYS SCALE GUI", drawPos, guiScale );
 	drawPos.y -= lineHeight;
-	snprintf(str, sizeof(str), "%c THEN KEY - REMEMBER CORDS", toupper(charKey_CreateHome));
+	snprintf(str, sizeof(str), "%c - REMEMBER CORDS WITH A NAME", toupper(charKey_CreateHome));
 	livingLifePage->hetuwDrawScaledHandwritingFont( str, drawPos, guiScale );
 	drawPos.y -= lineHeight;
-	snprintf(str, sizeof(str), "SHIFT+%c THEN KEY - REMEMBER CUSTOM CORDS", toupper(charKey_CreateHome));
+	snprintf(str, sizeof(str), "SHIFT+%c - REMEMBER CUSTOM CORDS", toupper(charKey_CreateHome));
+	livingLifePage->hetuwDrawScaledHandwritingFont( str, drawPos, guiScale );
+	drawPos.y -= lineHeight;
+	snprintf(str, sizeof(str), "CTRL+SHIFT+%c - REMEMBER GLOBAL CORDS", toupper(charKey_CreateHome));
 	livingLifePage->hetuwDrawScaledHandwritingFont( str, drawPos, guiScale );
 	drawPos.y -= lineHeight;
 	snprintf(str, sizeof(str), "SHIFT+%c - RESET CORDS TO WHERE YOU ARE STANDING", toupper(charKey_ShowCords));

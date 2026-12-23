@@ -35,7 +35,8 @@ public:
 
     // Coord system
     static void loadSavedCoords();
-    static void writeSavedCoords();
+    static bool writeSavedCoords();
+    static bool saveCoordToFile(const std::string &name, int globalX, int globalY); // works without GPS
     static void onHomeLocationChange(int type);
 
 private:
@@ -55,11 +56,12 @@ private:
 
     // When we figure out our global birth position, we load these in from file
     struct SavedCoord {
-        char name;
+        std::string name;
         int x;
         int y;
     };
 
+    static bool parseSavedCoord(std::string line, SavedCoord &sc);
     static void saveCoordsFromHomePosStack();
 
     static BiomeBounds biomeBounds[BIOME_COUNT];
