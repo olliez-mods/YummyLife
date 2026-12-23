@@ -71,3 +71,5 @@ ai-docs/
 # Android release signing
 android/keystore.properties
 *.jks
+ios/appstore.properties
+*.p8

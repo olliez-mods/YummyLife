@@ -1,0 +1,68 @@
+name: Release iOS
+
+# Signs the iOS app and uploads it to App Store Connect. Started by hand. The build
+# is then picked there, for TestFlight or for App Store review
+#
+# Needs these secrets, both files in base64:
+#   IOS_PROPERTIES_B64   ios/appstore.properties, see ios/appstore.properties.example
+#   IOS_KEY_B64          the App Store Connect API key, the .p8 file
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to send, e.g. v438.11 (a draft has no tag until it is published), or master
+        required: true
+        type: string
+
+concurrency:
+  group: release-ios
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: macos-latest
+    env:
+      PREVIEW_BUILD: ${{ contains(inputs.tag, '-preview.') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      # Before the build, so a missing one doesn't cost all of it
+      - name: Signing files
+        env:
+          IOS_PROPERTIES_B64: ${{ secrets.IOS_PROPERTIES_B64 }}
+          IOS_KEY_B64: ${{ secrets.IOS_KEY_B64 }}
+        run: |
+          set -e
+          for name in IOS_PROPERTIES_B64 IOS_KEY_B64; do
+            [ -n "${!name}" ] || { echo "The $name secret is missing" >&2; exit 1; }
+          done
+          umask 077
+          echo "$IOS_PROPERTIES_B64" | base64 -d | tr -d '\r' > ios/appstore.properties
+          for name in keyId issuerId teamId; do
+            value=$(sed -n "s/^$name=//p" ios/appstore.properties | tr -d '[:space:]')
+            [ -n "$value" ] || { echo "IOS_PROPERTIES_B64 has no $name" >&2; exit 1; }
+            echo "::add-mask::$value" # the logs are public
+            [ $name = keyId ] && key_id=$value
+          done
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$IOS_KEY_B64" | base64 -d > ~/.appstoreconnect/private_keys/"AuthKey_$key_id.p8"
+
+      - name: Cache iOS dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/yl-ios/sdl3
+            ~/yl-ios/openssl
+          key: ios-deps-${{ hashFiles('ios/build.sh') }}
+
+      - name: Libraries
+        run: cd yummyLifeBuildScripts && ./setup-libs.sh
+
+      - name: Build, sign and upload
+        run: ./ios/build.sh store

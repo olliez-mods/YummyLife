@@ -14,6 +14,9 @@ ART_DIR=$2
 REPO=$3
 PREVIEW=${4:-false}
 
+# TESTFLIGHT_URL in the environment is the app's public TestFlight link. The release
+# workflow takes it from the repo variable of that name
+
 if [ -z "$TAG" ] || [ -z "$ART_DIR" ] || [ -z "$REPO" ]; then
   echo "Usage: $0 <tag> <artifact-dir> <owner/repo> [preview]" >&2
   exit 1
@@ -103,21 +106,24 @@ row "Windows" "YummyLife_windows.exe" "run it in place"
 row "Linux"   "YummyLife_linux"       "\`chmod +x\` then run"
 row "macOS"   "YummyLife_mac.zip"     "unzip to get \`YummyLife.app\` — see note below"
 
-# Only when the APK was built
-if [ -n "$(find "$ART_DIR" -type f -name YummyLife_android.apk -print | head -1)" ]; then
-  cat <<'EOT'
+cat <<'EOT'
 
 ---
 
-### Android — experimental
+### Mobile
 
-Install the APK on your phone, allowing installs from your browser or files app when
-it asks. The app downloads the OHOL, AHAP or 2HOL data itself when you pick a game.
+On Android, install the APK on your phone, allowing installs from your browser or files
+app when it asks. The app downloads the OHOL, AHAP or 2HOL data itself when you pick a game.
 
 | Platform | Download | Size | Notes |
 |---|---|---|---|
 EOT
-  row "Android" "YummyLife_android.apk" "installs over an older version, settings stay"
+
+row "Android" "YummyLife_android.apk" "installs over an older version, settings stay"
+if [ -n "$TESTFLIGHT_URL" ]; then
+  echo "| iOS | [Find it on TestFlight]($TESTFLIGHT_URL) | — | iPhone and iPad |"
+else
+  echo "| iOS | Not Avaliable on TestFlight | — | iPhone and iPad |"
 fi
 
 cat <<'EOT'

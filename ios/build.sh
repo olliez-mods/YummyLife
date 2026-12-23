@@ -27,6 +27,8 @@ set -e
 #   YL_IOS_DEVICE  the phone to install on, by name or id  default: the first
 #                  paired iPhone
 #   YL_ASC_KEY_ID, YL_ASC_ISSUER_ID   the App Store Connect API key, for store
+#                (these two and the team can go in appstore.properties instead,
+#                see appstore.properties.example)
 #   YL_ASC_KEY   its .p8 file   default: ~/.appstoreconnect/private_keys/AuthKey_<id>.p8
 
 xcode=false
@@ -48,10 +50,20 @@ for arg in "$@"; do
 done
 [ "$(uname -s)" = Darwin ] || { echo "iOS apps only build on a Mac" >&2; exit 1; }
 
+# property NAME, empty if it isn't there
+properties="$(cd "$(dirname "$0")" && pwd)/appstore.properties"
+property() {
+  [ -f "$properties" ] || return 0
+  sed -n "s/^$1=//p" "$properties" | tail -1 | tr -d '[:space:]'
+}
+YL_ASC_KEY_ID="${YL_ASC_KEY_ID:-$(property keyId)}"
+YL_ASC_ISSUER_ID="${YL_ASC_ISSUER_ID:-$(property issuerId)}"
+YL_IOS_TEAM="${YL_IOS_TEAM:-$(property teamId)}"
+
 build_number=
 if $store; then
-  : "${YL_ASC_KEY_ID:?set YL_ASC_KEY_ID and YL_ASC_ISSUER_ID to your App Store Connect API key}"
-  : "${YL_ASC_ISSUER_ID:?set YL_ASC_ISSUER_ID to the issuer of your App Store Connect API key}"
+  : "${YL_ASC_KEY_ID:?no keyId, see appstore.properties.example}"
+  : "${YL_ASC_ISSUER_ID:?no issuerId, see appstore.properties.example}"
   asc_key="${YL_ASC_KEY:-$HOME/.appstoreconnect/private_keys/AuthKey_$YL_ASC_KEY_ID.p8}"
   [ -f "$asc_key" ] || { echo "No API key at $asc_key" >&2; exit 1; }
   build_number=$(date -u +%y%m%d.%H%M)

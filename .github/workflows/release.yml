@@ -315,8 +315,47 @@ jobs:
           path: ./relbuild/YummyLife_android.apk
           if-no-files-found: error
 
+  # Unsigned, for AltStore and the like. release-ios.yml sends the signed one to Apple
+  build-ios:
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    runs-on: macos-latest
+    env:
+      PREVIEW_BUILD: ${{ inputs.preview_release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Like Android's: the versions are in build.sh, so any change to it starts a new cache
+      - name: Cache iOS dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/yl-ios/sdl3
+            ~/yl-ios/openssl
+          key: ios-deps-${{ hashFiles('ios/build.sh') }}
+
+      - name: Libraries
+        run: cd yummyLifeBuildScripts && ./setup-libs.sh
+
+      - name: Apply Dev Patch (if exist)
+        if: ${{ inputs.dev_patch_url != '' }}
+        run: |
+          curl -L -o dev_patch.patch "${{ inputs.dev_patch_url }}"
+          git apply --ignore-whitespace dev_patch.patch
+
+      - name: Build
+        run: ./ios/build.sh rel
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          compression-level: 0
+          path: ./relbuild/YummyLife_ios.ipa
+          if-no-files-found: error
+
   release:
-    needs: [check, build-linux, build-macos, build-android]
+    needs: [check, build-linux, build-macos, build-android, build-ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -330,6 +369,8 @@ jobs:
           path: ./artifacts
 
       - name: Build release notes
+        env:
+          TESTFLIGHT_URL: ${{ vars.TESTFLIGHT_URL }}
         run: |
           ./yummyLifeBuildScripts/makeReleaseNotes.sh \
             "${{ needs.check.outputs.tag }}" \
